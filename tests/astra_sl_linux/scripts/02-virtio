@@ -5,7 +5,7 @@ virtio_enabled() {
 }
 
 virtio_run() {
-   M=lib/modules/6.12.62/kernel
+   M=lib/modules/$(uname -r)/kernel
    echo "Installing virtio modules..."
    insmod $M/drivers/virtio/virtio_mmio.ko
    insmod $M/drivers/block/virtio_blk.ko
