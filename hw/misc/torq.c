@@ -22,6 +22,7 @@
 #include "system/ramblock.h"
 #include "system/runstate.h"
 #include "system/system.h"
+#include "system/tcg.h"
 #include <math.h>
 #include <spawn.h>
 #include <poll.h>
@@ -222,8 +223,17 @@ static void torq_complete(void *opaque)
 {
     TORQState *s = opaque;
     Error *error = NULL;
+    bool committed;
 
-    if (!torq_request(s, TORQ_MSG_COMMIT, 0, NULL, 0, -1, NULL, &error)) {
+    /* the commit publishes the job's writes to RAM */
+    if (s->cache && s->mappings) {
+        torq_cache_before_publish(s->cache, s->mappings);
+    }
+    committed = torq_request(s, TORQ_MSG_COMMIT, 0, NULL, 0, -1, NULL, &error);
+    if (s->cache) {
+        torq_cache_after_publish(s->cache);
+    }
+    if (!committed) {
         torq_fail(s, error_get_pretty(error));
         error_free(error);
     }
@@ -350,8 +360,18 @@ static bool torq_prepare(TORQState *s)
         }
     }
     s->generation++;
-    if (!torq_request(s, TORQ_MSG_PREPARE, 0, mappings->data,
-                       mappings->len * sizeof(TorqMapping), -1, NULL, &error)) {
+    /* the prepare copies the mapped RAM to the NPU: it must show the DRAM */
+    if (s->cache) {
+        torq_cache_expose_dram(s->cache, mappings);
+    }
+    bool prepared = torq_request(s, TORQ_MSG_PREPARE, 0, mappings->data,
+                                 mappings->len * sizeof(TorqMapping), -1,
+                                 NULL, &error);
+    if (s->cache) {
+        torq_cache_restore_cpu(s->cache);
+        torq_cache_report(s->cache, s->generation, s->mappings, mappings);
+    }
+    if (!prepared) {
         error_report_err(error);
         return false;
     }
@@ -526,6 +546,8 @@ static void torq_unrealize(DeviceState *dev)
         g_array_unref(s->mappings);
         s->mappings = NULL;
     }
+    torq_cache_free(s->cache);
+    s->cache = NULL;
 }
 
 static bool torq_connect(TORQState *s, Error **errp)
@@ -622,6 +644,23 @@ static void torq_realize(DeviceState *dev, Error **errp)
         error_setg(errp, "TORQ requires SMMUv3 DMA and a nonzero timeout-ms");
         return;
     }
+    if (s->cache_emulation || s->cache_trace) {
+        /*
+         * The DC instructions reach QEMU only under TCG, and the RAM may
+         * change under other vCPUs while a job's writes are being recorded.
+         */
+        if (!tcg_enabled() || qemu_tcg_mttcg_enabled()) {
+            error_setg(errp, "TORQ cache-emulation and cache-trace need "
+                       "single-threaded TCG (-accel tcg with -icount, or "
+                       "-accel tcg,thread=single)");
+            return;
+        }
+        s->cache = torq_cache_new(s->ram, s->cache_emulation, s->cache_trace,
+                                  errp);
+        if (!s->cache) {
+            return;
+        }
+    }
     if (!torq_connect(s, errp)) {
         goto fail;
     }
@@ -656,6 +695,10 @@ static const Property torq_properties[] = {
     /* an FPGA job hangs the guest until it completes: fail it after this time (0: no limit) */
     DEFINE_PROP_UINT32("job-timeout-ms", TORQState, job_timeout_ms, 30000),
     DEFINE_PROP_BOOL("restart", TORQState, restart, true),
+    /* debug: keep the NPU's writes stale in the CPU's view until invalidated */
+    DEFINE_PROP_BOOL("cache-emulation", TORQState, cache_emulation, false),
+    /* debug: print the cache maintenance of the mapped pages at each job */
+    DEFINE_PROP_BOOL("cache-trace", TORQState, cache_trace, false),
 };
 
 static void torq_class_init(ObjectClass *klass, const void *data)

@@ -104,6 +104,24 @@ buffers for the entire job. Reset currently performs idle register
 reinitialization only; it is not a board-level reset or an active-job
 abort. Quiesce or reload the FPGA externally after an interrupted job.
 
+CPU cache emulation
+-------------------
+
+QEMU doesn't model the CPU caches. ``-global torq.cache-emulation=on``
+emulates the worst case for what the NPU writes: every line it writes stays
+in the CPU's data cache with its old content, so the guest reads the old data
+until it invalidates the line with ``DC IVAC`` or ``DC CIVAC``. Jobs still
+read the new data. A line the guest writes after the NPU wrote it is dirty:
+``DC CVAC`` or ``DC CIVAC`` writes it back over the NPU's data. Pages that
+the guest maps non-cacheable (Device or Normal Inner Non-cacheable) never go
+stale. ``-global torq.cache-trace=on`` prints, at each job, the cache
+maintenance seen on the job's mapped pages since the previous job.
+
+Both options need TCG without multi-threading (``-icount`` or
+``-accel tcg,thread=single``): the ``DC`` instructions only reach QEMU under
+TCG. Lines the guest writes without cleaning them before a job are not
+emulated: the job still reads them.
+
 Current limits
 --------------
 

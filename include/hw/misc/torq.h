@@ -14,6 +14,7 @@
 #include "system/address-spaces.h"
 #include "qom/object.h"
 #include "hw/misc/torq-protocol.h"
+#include "hw/misc/torq-cache.h"
 #include "qemu/notify.h"
 #include "qemu/timer.h"
 
@@ -56,6 +57,10 @@ struct TORQState {
     QEMUTimer *watchdog;
     QEMUTimer *completion;
     Error *migration_blocker;
+    /* "cache-emulation" and "cache-trace" properties, see torq-cache.h */
+    bool cache_emulation;
+    bool cache_trace;
+    TorqCache *cache;
 };
 
 /* Set the address space used for the device's memory (DMA) accesses. */

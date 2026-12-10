@@ -71,6 +71,10 @@ if host_os == 'linux'
   endif
 endif
 
+if host_os in ['linux', 'darwin'] and have_system
+  tests += {'test-torq-cache': ['../../hw/misc/torq-cache.c']}
+endif
+
 if host_os in ['linux', 'darwin'] and is_variable('torq_server_fake_fpga')
   test('test-torq-server-fpga', python,
     args: [files('test-torq-server-fpga.py'), torq_server_fake_fpga],

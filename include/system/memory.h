@@ -2046,6 +2046,54 @@ void memory_region_msync(MemoryRegion *mr, hwaddr addr, hwaddr size);
  */
 void memory_region_writeback(MemoryRegion *mr, hwaddr addr, hwaddr size);
 
+/*
+ * Guest data-cache maintenance by address. QEMU doesn't model CPU caches, so
+ * these operations are no-ops unless a device registers a handler, for
+ * example to emulate the stale data a missing invalidate leaves visible to
+ * the CPU after a non-coherent DMA write.
+ */
+typedef enum RamCacheMaintOp {
+    RAM_CACHE_CLEAN = 1,
+    RAM_CACHE_INVALIDATE = 2,
+    RAM_CACHE_CLEAN_INVALIDATE = RAM_CACHE_CLEAN | RAM_CACHE_INVALIDATE,
+    /* not an operation: the CPU maps the range non-cacheable */
+    RAM_CACHE_UNCACHED_MAP = 4,
+} RamCacheMaintOp;
+
+/*
+ * Called with the BQL held for each maintained range of RAM: @offset and
+ * @size are within @mr, whose RAM is at memory_region_get_ram_ptr(@mr).
+ */
+typedef void (*RamCacheMaintFn)(void *opaque, MemoryRegion *mr,
+                                ram_addr_t offset, uint64_t size,
+                                RamCacheMaintOp op);
+
+/**
+ * ram_cache_maint_set_handler: Install (or with @fn NULL, remove) the single
+ * handler of guest data-cache maintenance.
+ *
+ * Returns false if another handler is already installed.
+ */
+bool ram_cache_maint_set_handler(RamCacheMaintFn fn, void *opaque);
+
+/** ram_cache_maint_enabled: Whether a handler is installed. */
+bool ram_cache_maint_enabled(void);
+
+/**
+ * ram_cache_maint_notify: Report the maintenance of @size bytes of guest RAM
+ * at host address @host to the handler, if any. Must be called within an RCU
+ * read-side critical section, with or without the BQL.
+ */
+void ram_cache_maint_notify(void *host, uint64_t size, RamCacheMaintOp op);
+
+/**
+ * ram_cache_maint_notify_phys: Like ram_cache_maint_notify, for @size bytes
+ * at physical address @addr of the system memory. Ranges that aren't RAM
+ * are ignored.
+ */
+void ram_cache_maint_notify_phys(hwaddr addr, uint64_t size,
+                                 RamCacheMaintOp op);
+
 /**
  * memory_region_set_log: Turn dirty logging on or off for a region.
  *

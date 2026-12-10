@@ -29,6 +29,7 @@
 #include "qemu/guest-random.h"
 #ifdef CONFIG_TCG
 #include "accel/tcg/probe.h"
+#include "exec/tlb-flags.h"
 #include "accel/tcg/getpc.h"
 #include "semihosting/common-semi.h"
 #endif
@@ -3241,6 +3242,50 @@ static CPAccessResult aa64_cacheop_poc_access(CPUARMState *env,
     return CP_ACCESS_OK;
 }
 
+/*
+ * DC IVAC/CVAC/CIVAC by VA: report the cache line to the RAM cache
+ * maintenance handler, if a device installed one. Without a handler, and
+ * for addresses that don't translate to RAM, they stay no-ops: they never
+ * fault, as before.
+ */
+static void dc_va_maint(CPUARMState *env, uint64_t value, RamCacheMaintOp op)
+{
+#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+    if (ram_cache_maint_enabled()) {
+        ARMCPU *cpu = env_archcpu(env);
+        /* CTR_EL0 System register -> DminLine, bits [19:16] */
+        uint64_t line_size = 4 << ((cpu->ctr >> 16) & 0xF);
+        uint64_t vaddr = value & ~(line_size - 1);
+        void *host = NULL;
+        int flags = probe_access_flags(env, vaddr, line_size, MMU_DATA_LOAD,
+                                       arm_env_mmu_index(env), true, &host, 0);
+
+        if (!(flags & (TLB_INVALID_MASK | TLB_MMIO)) && host) {
+            /* RCU lock is already being held */
+            ram_cache_maint_notify(host, line_size, op);
+        }
+    }
+#endif
+}
+
+static void dcivac_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                         uint64_t value)
+{
+    dc_va_maint(env, value, RAM_CACHE_INVALIDATE);
+}
+
+static void dccvac_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                         uint64_t value)
+{
+    dc_va_maint(env, value, RAM_CACHE_CLEAN);
+}
+
+static void dccivac_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                          uint64_t value)
+{
+    dc_va_maint(env, value, RAM_CACHE_CLEAN_INVALIDATE);
+}
+
 static CPAccessResult do_cacheop_pou_access(CPUARMState *env, uint64_t hcrflags)
 {
     /* Cache invalidate/clean to Point of Unification... */
@@ -3583,19 +3628,25 @@ static const ARMCPRegInfo v8_cp_reginfo[] = {
       .type = ARM_CP_NOP
 #endif
     },
-    /* Cache ops: all NOPs since we don't emulate caches */
+    /*
+     * Cache ops: NOPs since we don't emulate caches, except that the
+     * by-VA ops to the point of coherency notify a device that asks for it
+     * (see dc_va_maint).
+     */
     { .name = "DC_IVAC", .state = ARM_CP_STATE_AA64,
       .opc0 = 1, .opc1 = 0, .crn = 7, .crm = 6, .opc2 = 1,
       .access = PL1_W, .accessfn = aa64_cacheop_poc_access,
       .fgt = FGT_DCIVAC,
-      .type = ARM_CP_NOP },
+      .type = ARM_CP_NO_RAW | ARM_CP_SUPPRESS_TB_END,
+      .writefn = dcivac_write },
     { .name = "DC_ISW", .state = ARM_CP_STATE_AA64,
       .opc0 = 1, .opc1 = 0, .crn = 7, .crm = 6, .opc2 = 2,
       .fgt = FGT_DCISW,
       .access = PL1_W, .accessfn = access_tsw, .type = ARM_CP_NOP },
     { .name = "DC_CVAC", .state = ARM_CP_STATE_AA64,
       .opc0 = 1, .opc1 = 3, .crn = 7, .crm = 10, .opc2 = 1,
-      .access = PL0_W, .type = ARM_CP_NOP,
+      .access = PL0_W, .type = ARM_CP_NO_RAW | ARM_CP_SUPPRESS_TB_END,
+      .writefn = dccvac_write,
       .fgt = FGT_DCCVAC,
       .accessfn = aa64_cacheop_poc_access },
     { .name = "DC_CSW", .state = ARM_CP_STATE_AA64,
@@ -3609,7 +3660,8 @@ static const ARMCPRegInfo v8_cp_reginfo[] = {
       .accessfn = access_tocu },
     { .name = "DC_CIVAC", .state = ARM_CP_STATE_AA64,
       .opc0 = 1, .opc1 = 3, .crn = 7, .crm = 14, .opc2 = 1,
-      .access = PL0_W, .type = ARM_CP_NOP,
+      .access = PL0_W, .type = ARM_CP_NO_RAW | ARM_CP_SUPPRESS_TB_END,
+      .writefn = dccivac_write,
       .fgt = FGT_DCCIVAC,
       .accessfn = aa64_cacheop_poc_access },
     { .name = "DC_CISW", .state = ARM_CP_STATE_AA64,

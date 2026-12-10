@@ -366,6 +366,19 @@ bool arm_cpu_tlb_fill_align(CPUState *cs, CPUTLBEntryFull *out, vaddr address,
                               &res, fi)) {
         res.f.extra.arm.pte_attrs = res.cacheattrs.attrs;
         res.f.extra.arm.shareability = res.cacheattrs.shareability;
+        /*
+         * A device emulating the data cache must know which RAM the CPU
+         * reads around it: MAIR encoding, Device memory has outer
+         * attributes 0b0000, Normal Inner Non-cacheable inner 0b0100.
+         */
+        if (ram_cache_maint_enabled() &&
+            ((res.cacheattrs.attrs & 0xf0) == 0 ||
+             (res.cacheattrs.attrs & 0x0f) == 0x4)) {
+            uint64_t page = UINT64_C(1) << res.f.lg_page_size;
+
+            ram_cache_maint_notify_phys(res.f.phys_addr & ~(page - 1), page,
+                                        RAM_CACHE_UNCACHED_MAP);
+        }
         *out = res.f;
         return true;
     }

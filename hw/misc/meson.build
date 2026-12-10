@@ -6,7 +6,7 @@ system_ss.add(when: 'CONFIG_ISA_TESTDEV', if_true: files('pc-testdev.c'))
 system_ss.add(when: 'CONFIG_PCI_TESTDEV', if_true: files('pci-testdev.c'))
 system_ss.add(when: 'CONFIG_IOMMU_TESTDEV', if_true: files('iommu-testdev.c'))
 system_ss.add(when: 'CONFIG_UNIMP', if_true: files('unimp.c'))
-system_ss.add(when: 'CONFIG_TORQ', if_true: files('torq.c', 'torq-protocol.c', 'berlin_reset.c'))
+system_ss.add(when: 'CONFIG_TORQ', if_true: files('torq.c', 'torq-cache.c', 'torq-protocol.c', 'berlin_reset.c'))
 torq_server_sources = files('torq-server.c', 'torq-protocol.c')
 torq_server_dependencies = [torq_dep]
 if torq_mpact_enabled
