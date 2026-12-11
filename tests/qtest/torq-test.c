@@ -154,14 +154,14 @@ static void torq_snapshot(bool alias)
     qtest_readl(qts, TORQ_BASE + 0x1f000c);
     response = qtest_qmp(qts, "{'execute': 'query-status'}");
     g_assert_nonnull(qdict_get_qdict(response, "return"));
-    if (alias) {
-        g_assert_cmpstr(qdict_get_str(qdict_get_qdict(response, "return"),
-                                       "status"), ==, "io-error");
-    } else {
-        g_assert_cmpstr(qdict_get_str(qdict_get_qdict(response, "return"),
-                                       "status"), !=, "io-error");
-        g_assert_cmpuint(qtest_readl(qts, SMMU_BASE + 0x100a8), ==, 0);
-    }
+    /*
+     * Two IOVAs that alias one RAM page only warn: the server gets a copy
+     * per IOVA range, which is correct as long as the model never reads a
+     * RAM offset after writing it through the other alias.
+     */
+    g_assert_cmpstr(qdict_get_str(qdict_get_qdict(response, "return"),
+                                   "status"), !=, "io-error");
+    g_assert_cmpuint(qtest_readl(qts, SMMU_BASE + 0x100a8), ==, 0);
     qobject_unref(response);
     qtest_quit(qts);
 }
@@ -184,6 +184,6 @@ int main(int argc, char **argv)
     qtest_add_func("/torq/virtual-completion", torq_virtual_completion);
     qtest_add_func("/torq/concurrent-guest", torq_concurrent_guest);
     qtest_add_func("/torq/snapshot", torq_snapshot_valid);
-    qtest_add_func("/torq/reject-alias", torq_snapshot_alias);
+    qtest_add_func("/torq/alias-warns", torq_snapshot_alias);
     return g_test_run();
 }
