@@ -75,6 +75,24 @@ unsupported. Reset discards a pending completion and its output.
 instruction counting, but then backend host waits are no longer isolated from
 guest time.
 
+### Cache emulation
+
+QEMU doesn't model the CPU caches, so guest software that forgets the cache maintenance of a
+buffer the NPU writes (for example the invalidate before the CPU reads an output) works here
+and fails on the board. `TORQ_CACHE_EMULATION=1 ./run.sh` emulates the worst case: every line
+the NPU writes stays in the CPU's cache with its old content, so the guest reads the old data
+until it invalidates the line (`DC IVAC` or `DC CIVAC`). The NPU itself always sees the new
+data. A line the CPU writes after the NPU wrote it is dirty: a clean writes it back over the
+NPU's data. Pages the CPU maps non-cacheable, such as the buffers of the uncached dma-buf heap,
+never go stale.
+
+`TORQ_CACHE_TRACE=1` logs, at each job, which mapped pages the guest cleaned or invalidated
+since the previous job, which are mapped non-cacheable, and how many lines are stale.
+
+Both need single-threaded TCG: `run.sh` uses `-accel tcg,thread=single` when icount is
+disabled. Lines the CPU writes but doesn't clean before a job are not emulated yet: the NPU
+still sees them.
+
 ## Networking / SSH
 
 The guest gets a virtio network interface (`eth0`) backed by QEMU user-mode networking

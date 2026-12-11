@@ -7,6 +7,12 @@ QEMU="$QEMU_BUILD_DIR/qemu-system-aarch64"
 QEMU_RAM_SIZE="${QEMU_RAM_SIZE:-2G}"
 TORQ_BACKEND="${TORQ_BACKEND:-cmodel}"
 TORQ_TIME_SCALE="${TORQ_TIME_SCALE:-1}"
+# Debug: 1 emulates a CPU data cache that keeps what the NPU writes stale
+# until the guest invalidates it, to catch missing cache maintenance;
+# TORQ_CACHE_TRACE=1 logs the maintenance of each job (README.md, "Cache
+# emulation").
+TORQ_CACHE_EMULATION="${TORQ_CACHE_EMULATION:-0}"
+TORQ_CACHE_TRACE="${TORQ_CACHE_TRACE:-0}"
 # Host backend waits do not advance guest time; idle CPUs jump to timers.
 # Set empty to disable icount.
 QEMU_ICOUNT="${QEMU_ICOUNT-shift=0,sleep=off}"
@@ -73,6 +79,19 @@ if [[ -n "$QEMU_ICOUNT" ]]; then
     icount_args=(-icount "$QEMU_ICOUNT")
 fi
 
+# the cache emulation needs single-threaded TCG, which icount already implies
+accel=tcg
+cache_args=()
+if [[ "$TORQ_CACHE_EMULATION" == 1 ]]; then
+    cache_args+=(-global torq.cache-emulation=on)
+fi
+if [[ "$TORQ_CACHE_TRACE" == 1 ]]; then
+    cache_args+=(-global torq.cache-trace=on)
+fi
+if [[ ${#cache_args[@]} -gt 0 && -z "$QEMU_ICOUNT" ]]; then
+    accel=tcg,thread=single
+fi
+
 console_args=(-nographic)
 if [[ -n "${QEMU_SERIAL_SOCKET:-}" ]]; then
     : "${QEMU_SERIAL_LOG:?QEMU_SERIAL_LOG must be set with QEMU_SERIAL_SOCKET}"
@@ -103,7 +122,8 @@ exec "$QEMU" \
     -rtc clock=vm \
     -global "torq.backend=$TORQ_BACKEND" \
     -global "torq.time-scale=$TORQ_TIME_SCALE" \
-    -accel tcg \
+    ${cache_args[@]+"${cache_args[@]}"} \
+    -accel "$accel" \
     ${icount_args[@]+"${icount_args[@]}"} \
     -initrd "$INITRD" \
     -kernel "$KERNEL" \

@@ -2406,6 +2406,67 @@ void memory_region_writeback(MemoryRegion *mr, hwaddr addr, hwaddr size)
     }
 }
 
+static RamCacheMaintFn ram_cache_maint_fn;
+static void *ram_cache_maint_opaque;
+
+bool ram_cache_maint_set_handler(RamCacheMaintFn fn, void *opaque)
+{
+    BQL_LOCK_GUARD();
+
+    if (fn && qatomic_read(&ram_cache_maint_fn)) {
+        return false;
+    }
+    ram_cache_maint_opaque = opaque;
+    qatomic_set(&ram_cache_maint_fn, fn);
+    return true;
+}
+
+bool ram_cache_maint_enabled(void)
+{
+    return qatomic_read(&ram_cache_maint_fn) != NULL;
+}
+
+void ram_cache_maint_notify(void *host, uint64_t size, RamCacheMaintOp op)
+{
+    ram_addr_t offset;
+    MemoryRegion *mr;
+
+    if (!ram_cache_maint_enabled()) {
+        return;
+    }
+    mr = memory_region_from_host(host, &offset);
+    if (!mr) {
+        return;
+    }
+    BQL_LOCK_GUARD();
+    if (ram_cache_maint_fn) {
+        ram_cache_maint_fn(ram_cache_maint_opaque, mr, offset, size, op);
+    }
+}
+
+void ram_cache_maint_notify_phys(hwaddr addr, uint64_t size,
+                                 RamCacheMaintOp op)
+{
+    MemoryRegionSection section;
+
+    if (!ram_cache_maint_enabled()) {
+        return;
+    }
+    section = memory_region_find(get_system_memory(), addr, size);
+    if (!section.mr) {
+        return;
+    }
+    if (memory_region_is_ram(section.mr)) {
+        BQL_LOCK_GUARD();
+        if (ram_cache_maint_fn) {
+            ram_cache_maint_fn(ram_cache_maint_opaque, section.mr,
+                               section.offset_within_region,
+                               int128_get64(section.size), op);
+        }
+    }
+    memory_region_unref(section.mr);
+}
+
 /*
  * Call proper memory listeners about the change on the newly
  * added/removed CoalescedMemoryRange.
