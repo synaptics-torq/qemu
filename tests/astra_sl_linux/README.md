@@ -54,6 +54,10 @@ The guest stays blocked in the register write that launches a job until the
 backend completes it. An FPGA job that does not complete within the device's
 `job-timeout-ms` (default 30000, `0` for no limit) fails, and QEMU restarts the
 server; a C-model job is bounded only by `timeout-ms`, the server reply timeout.
+`TORQ_TIMEOUT_MS` sets it (default 600000, 10 minutes, for the largest models;
+QEMU's own default is 5 minutes). A server that doesn't reply in time is killed
+and restarted: its job is lost, and the guest driver recovers through its own
+timeout.
 
 Times measured inside the guest are virtual: with `shift=0`, one guest
 instruction is 1 ns, and TORQ jobs take their scaled duration. Wall-clock times

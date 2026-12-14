@@ -60,8 +60,11 @@ if have_system or have_tools
   endif
 endif
 
-if host_os == 'linux'
+if host_os in ['linux', 'darwin']
   tests += {'test-torq-protocol': ['../../hw/misc/torq-protocol.c']}
+endif
+
+if host_os == 'linux'
   if is_variable('torq_server')
     tests += {'test-torq-memory': ['../../hw/misc/torq-protocol.c', torq_dep]}
     test('test-torq-server', python,

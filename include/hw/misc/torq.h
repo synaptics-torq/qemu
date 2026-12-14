@@ -43,6 +43,8 @@ struct TORQState {
     uint32_t job_timeout_ms;
     bool restart;
     uint32_t restarts;
+    /* the server missed a reply: it must be restarted, see torq_restart() */
+    bool unresponsive;
     int socket_fd;
     pid_t server_pid;
     uint32_t sequence;

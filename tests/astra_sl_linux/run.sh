@@ -7,6 +7,10 @@ QEMU="$QEMU_BUILD_DIR/qemu-system-aarch64"
 QEMU_RAM_SIZE="${QEMU_RAM_SIZE:-2G}"
 TORQ_BACKEND="${TORQ_BACKEND:-cmodel}"
 TORQ_TIME_SCALE="${TORQ_TIME_SCALE:-1}"
+# Host time QEMU waits for each reply of the TORQ server, which includes a
+# whole C-model job (QEMU's default is 5 minutes, too short for the largest
+# models): a server that doesn't reply in time is restarted, its job is lost.
+TORQ_TIMEOUT_MS="${TORQ_TIMEOUT_MS:-600000}"
 # Debug: 1 emulates a CPU data cache that keeps what the NPU writes stale
 # until the guest invalidates it, to catch missing cache maintenance;
 # TORQ_CACHE_TRACE=1 logs the maintenance of each job (README.md, "Cache
@@ -122,6 +126,7 @@ exec "$QEMU" \
     -rtc clock=vm \
     -global "torq.backend=$TORQ_BACKEND" \
     -global "torq.time-scale=$TORQ_TIME_SCALE" \
+    -global "torq.timeout-ms=$TORQ_TIMEOUT_MS" \
     ${cache_args[@]+"${cache_args[@]}"} \
     -accel "$accel" \
     ${icount_args[@]+"${icount_args[@]}"} \

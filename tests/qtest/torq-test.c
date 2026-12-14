@@ -176,6 +176,65 @@ static void torq_snapshot_alias(void)
     torq_snapshot(true);
 }
 
+/* Stops QEMU's child, the TORQ server, so that it no longer replies. */
+static bool torq_stop_server(QTestState *qts)
+{
+    g_autofree char *parent = g_strdup_printf("%d", (int)qtest_pid(qts));
+    char *argv[] = { (char *)"pkill", (char *)"-STOP", (char *)"-P", parent,
+                     NULL };
+    int status;
+
+    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
+                      NULL, NULL, &status, NULL)) {
+        return false;
+    }
+    g_assert_true(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    return true;
+}
+
+/*
+ * A server that stops replying is killed and restarted after timeout-ms, like
+ * a crashed one, and the VM keeps running; without restarts, the VM stops.
+ */
+static void torq_unresponsive(bool restart)
+{
+    QTestState *qts = qtest_initf(
+        "-machine astra_sl,memory-backend=ram -m 512M "
+        "-object memory-backend-shm,id=ram,size=512M,share=on "
+        "-global torq.timeout-ms=2000 -global torq.restart=%s "
+        "-nodefaults -display none", restart ? "on" : "off");
+    QDict *response;
+
+    if (!torq_stop_server(qts)) {
+        g_test_skip("pkill is not available");
+        qtest_quit(qts);
+        return;
+    }
+    /* the read fails after timeout-ms */
+    g_assert_cmphex(qtest_readl(qts, TORQ_BASE), ==, UINT32_MAX);
+    response = qtest_qmp(qts, "{'execute': 'query-status'}");
+    g_assert_cmpstr(qdict_get_str(qdict_get_qdict(response, "return"),
+                                   "status"), ==,
+                    restart ? "running" : "io-error");
+    qobject_unref(response);
+    if (restart) {
+        /* the new server replies */
+        qtest_writel(qts, TORQ_BASE, 0x89abcdef);
+        g_assert_cmphex(qtest_readl(qts, TORQ_BASE), ==, 0x89abcdef);
+    }
+    qtest_quit(qts);
+}
+
+static void torq_unresponsive_restart(void)
+{
+    torq_unresponsive(true);
+}
+
+static void torq_unresponsive_stop(void)
+{
+    torq_unresponsive(false);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -185,5 +244,7 @@ int main(int argc, char **argv)
     qtest_add_func("/torq/concurrent-guest", torq_concurrent_guest);
     qtest_add_func("/torq/snapshot", torq_snapshot_valid);
     qtest_add_func("/torq/alias-warns", torq_snapshot_alias);
+    qtest_add_func("/torq/unresponsive-restart", torq_unresponsive_restart);
+    qtest_add_func("/torq/unresponsive-stop", torq_unresponsive_stop);
     return g_test_run();
 }
