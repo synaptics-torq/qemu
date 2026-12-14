@@ -48,6 +48,7 @@ static void torq_disconnect(TORQState *s)
         } while (waited < 0 && errno == EINTR);
         s->server_pid = 0;
     }
+    s->unresponsive = false;
 }
 
 /*
@@ -84,15 +85,21 @@ static bool torq_server_lost(TORQState *s)
 
 static bool torq_connect(TORQState *s, Error **errp);
 
+/*
+ * Replaces a server that crashed or stopped replying (it is killed) with a new
+ * one, unless restarts are disabled. Returns false if the VM must stop.
+ */
 static bool torq_restart(TORQState *s, const char *reason)
 {
     Error *error = NULL;
 
-    if (!s->restart || !torq_server_lost(s)) {
+    if (!s->restart || !(s->unresponsive || torq_server_lost(s))) {
         return false;
     }
-    warn_report("TORQ server crashed (%s); restarting it (restart %u), "
-                "any in-flight job is lost", reason, s->restarts + 1);
+    warn_report("TORQ server %s (%s); restarting it (restart %u), "
+                "any in-flight job is lost",
+                s->unresponsive ? "is unresponsive" : "crashed", reason,
+                s->restarts + 1);
     torq_disconnect(s);
     s->busy = false;
     s->prepared = false;
@@ -167,6 +174,25 @@ static bool torq_receive(TORQState *s, TorqMessage *message)
     return !status && !message->size && shared_fd < 0;
 }
 
+/*
+ * Waits up to timeout-ms for the server's next message. The server runs a
+ * C-model job before it replies to the access that starts it, so this also
+ * limits the host time of one job. Returns false on a timeout.
+ */
+static bool torq_wait_message(TORQState *s)
+{
+    struct pollfd descriptor = { .fd = s->socket_fd, .events = POLLIN };
+    int64_t deadline = g_get_monotonic_time() / 1000 + s->timeout_ms;
+    int64_t remaining;
+    int count;
+
+    do {
+        remaining = MAX(deadline - g_get_monotonic_time() / 1000, 0);
+        count = poll(&descriptor, 1, MIN(remaining, INT_MAX));
+    } while (count < 0 && errno == EINTR);
+    return count != 0;
+}
+
 static bool torq_request(TORQState *s, uint32_t type, uint64_t value,
                           const void *payload, uint32_t size, int shared_fd,
                           uint64_t *result, Error **errp)
@@ -185,7 +211,17 @@ static bool torq_request(TORQState *s, uint32_t type, uint64_t value,
         error_setg(errp, "TORQ server connection failed");
         return false;
     }
-    while (torq_receive(s, &message)) {
+    for (;;) {
+        if (!torq_wait_message(s)) {
+            /* its late reply would answer the next request: torq_restart */
+            s->unresponsive = true;
+            error_setg(errp, "no reply within timeout-ms (%u ms), raise "
+                       "torq.timeout-ms for longer jobs", s->timeout_ms);
+            return false;
+        }
+        if (!torq_receive(s, &message)) {
+            break;
+        }
         if (message.type == TORQ_MSG_IRQ) {
             if (!torq_event(s, &message)) {
                 break;
@@ -263,7 +299,10 @@ static gint torq_mapping_offset_compare(gconstpointer first,
     return (left->offset > right->offset) - (left->offset < right->offset);
 }
 
-/* Errors are logged and the job is not submitted; the guest will time out. */
+/*
+ * Errors are logged and the job is not submitted; the guest will time out. A
+ * server that stopped replying is restarted at once (torq_fail).
+ */
 static bool torq_prepare(TORQState *s)
 {
     Error *error = NULL;
@@ -370,6 +409,11 @@ static bool torq_prepare(TORQState *s)
     if (s->cache) {
         torq_cache_restore_cpu(s->cache);
         torq_cache_report(s->cache, s->generation, s->mappings, mappings);
+    }
+    if (!prepared && s->unresponsive) {
+        torq_fail(s, error_get_pretty(error));
+        error_free(error);
+        return false;
     }
     if (!prepared) {
         error_report_err(error);
@@ -691,6 +735,7 @@ static const Property torq_properties[] = {
     DEFINE_PROP_STRING("server", TORQState, server_path),
     DEFINE_PROP_STRING("backend", TORQState, backend),
     DEFINE_PROP_STRING("time-scale", TORQState, time_scale_str),
+    /* the wait for each server reply, which includes a whole C-model job */
     DEFINE_PROP_UINT32("timeout-ms", TORQState, timeout_ms, 300000),
     /* an FPGA job hangs the guest until it completes: fail it after this time (0: no limit) */
     DEFINE_PROP_UINT32("job-timeout-ms", TORQState, job_timeout_ms, 30000),

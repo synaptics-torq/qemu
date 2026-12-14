@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 int main(void)
@@ -27,6 +28,7 @@ int main(void)
     };
     TorqMessage received;
     void *payload;
+    struct timeval timeout = { .tv_usec = 10000 };
 
     assert(shared_fd >= 0);
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
@@ -48,6 +50,17 @@ int main(void)
                                &received_fd) == -1);
     assert(payload == NULL && received_fd == -1);
     close(sockets[1]);
-    puts("1..1\nok 1 - TORQ transport and descriptor passing");
+
+    /* a receive that times out fails (it used to loop forever on macOS) */
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+    assert(setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                      sizeof(timeout)) == 0);
+    assert(torq_message_receive(sockets[1], &received, &payload,
+                               &received_fd) == -1);
+    assert(payload == NULL && received_fd == -1);
+    close(sockets[0]);
+    close(sockets[1]);
+    puts("1..2\nok 1 - TORQ transport and descriptor passing\n"
+         "ok 2 - TORQ receive timeout");
     return 0;
 }

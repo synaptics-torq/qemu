@@ -36,17 +36,23 @@ build directory. Override its executable with::
   -global torq.server=/absolute/path/to/torq-device-model-server
 
 The default backend is ``cmodel``. ``-global torq.timeout-ms=300000``
-sets both the socket timeout and the host-clock job watchdog. An invalid
-access, timeout, or unsupported active-job invalidation stops the VM with
-``io-error``; it does not fabricate successful completion.
+(the default) sets both how long QEMU waits for each server reply and the
+host-clock job watchdog. The server runs a C-model job before it replies
+to the access that starts it, so this also limits the host time of one
+C-model job: raise it for large models (``tests/astra_sl_linux/run.sh``
+uses 10 minutes). An invalid access or unsupported active-job
+invalidation stops the VM with ``io-error``; it does not fabricate
+successful completion.
 
-If the server process crashes (exits or closes its connection), QEMU
-respawns it, re-registers guest RAM, and lets the simulation continue.
+If the server process crashes (exits or closes its connection), or
+doesn't reply within ``timeout-ms`` (QEMU then kills it), QEMU respawns
+it, re-registers guest RAM, and lets the simulation continue.
 Any in-flight job and all device register state are lost: the IRQ line
 is lowered, the failed MMIO read returns all-ones, and the failed write
 is dropped, so the guest driver must recover through its own timeout and
 reset. If the respawn fails, the VM stops with ``io-error``. Disable
-restarting with ``-global torq.restart=off``.
+restarting with ``-global torq.restart=off``: the VM then stops with
+``io-error`` instead.
 QEMU terminates and reaps its child on shutdown.
 
 Execution and synchronization

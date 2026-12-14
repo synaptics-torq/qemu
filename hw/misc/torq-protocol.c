@@ -96,6 +96,13 @@ int torq_message_receive(int socket_fd, TorqMessage *message,
     do {
         count = recvmsg(socket_fd, &header, MSG_CMSG_CLOEXEC);
     } while (count < 0 && errno == EINTR);
+    /*
+     * Without a byte, the control buffer is left as is: its zeroed header
+     * would make macOS's CMSG_NXTHDR return that header forever.
+     */
+    if (count != 1) {
+        goto fail;
+    }
     for (struct cmsghdr *descriptor = CMSG_FIRSTHDR(&header); descriptor;
          descriptor = CMSG_NXTHDR(&header, descriptor)) {
         if (descriptor->cmsg_level == SOL_SOCKET &&
@@ -119,7 +126,7 @@ int torq_message_receive(int socket_fd, TorqMessage *message,
             }
         }
     }
-    if (count != 1 || malformed || (header.msg_flags & MSG_CTRUNC) ||
+    if (malformed || (header.msg_flags & MSG_CTRUNC) ||
         transfer(socket_fd, (uint8_t *)message + 1, sizeof(*message) - 1, 0) ||
         message->size > TORQ_PROTOCOL_MAX_PAYLOAD) {
         goto fail;
