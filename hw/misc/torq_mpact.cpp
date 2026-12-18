@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cassert>
+#include <memory>
 #include <string>
 
 #include "css_sw/common/css_sw_reg_inc.h"
@@ -99,7 +100,22 @@ typedef struct mpact_fake_css_cpu {
     void (*css_sw)(void *);
 } mpact_fake_css_cpu;
 
-/* Decode a RISC-V exception code (see RISC-V Privileged Spec Table 3.6). */
+/* Special CSS mailbox 0 status/fault codes (keep in sync with TorqCssFaults.h). */
+static constexpr uint32_t TORQ_CSS_FAULT_CDMA_ERR = 0xFFFFFFFCU;
+static constexpr uint32_t TORQ_CSS_FAULT_CDMA_ADDR = 0xFFFFFFFDU;
+static constexpr uint32_t TORQ_CSS_FAULT_STACK_OVERFLOW = 0xFFFFFFFEU;
+static constexpr uint32_t TORQ_CSS_STATUS_OK = 0xFFFFFFFFU;
+
+static torq_mpact_fault_cb torq_mpact_fault_handler;
+static void *torq_mpact_fault_opaque;
+
+extern "C" void torq_mpact_set_fault_cb(torq_mpact_fault_cb cb, void *opaque)
+{
+    torq_mpact_fault_handler = cb;
+    torq_mpact_fault_opaque = opaque;
+}
+
+/* Decode a RISC-V exception or CSS fault code (see RISC-V Privileged Spec Table 3.6). */
 static void dump_riscv_fault(uint32_t mcode, uint32_t mtval)
 {
     fprintf(stderr, "RISC-V Exception: mcode=0x%08x, mtval=0x%08x\n", mcode, mtval);
@@ -138,6 +154,15 @@ static void dump_riscv_fault(uint32_t mcode, uint32_t mtval)
     case 0xb:
         fprintf(stderr, "Environment call from M-mode.\n");
         break;
+    case TORQ_CSS_FAULT_CDMA_ERR:
+        fprintf(stderr, "CDMA transfer error, status: 0x%08x\n", mtval);
+        break;
+    case TORQ_CSS_FAULT_CDMA_ADDR:
+        fprintf(stderr, "Invalid CDMA address: 0x%08x\n", mtval);
+        break;
+    case TORQ_CSS_FAULT_STACK_OVERFLOW:
+        fprintf(stderr, "CSS stack overflow detected (canary: 0x%08x).\n", mtval);
+        break;
     default:
         fprintf(stderr, "Unknown or unhandled RISC-V exception code: 0x%08x\n", mcode);
         break;
@@ -147,22 +172,20 @@ static void dump_riscv_fault(uint32_t mcode, uint32_t mtval)
 /*
  * After the core halts, the CSS firmware signals success/failure through the
  * mailbox. MBX_DAT_0 holds the exception code (0xFFFFFFFF == clean); on fault
- * MBX_DAT_1 holds mtval.
+ * MBX_DAT_1 holds mtval. Returns true if CSS reported a fault.
  */
-static void process_status_code(void *cpu)
+static bool process_status_code(void *cpu)
 {
     uint32_t mcode = css_sw__reg_read(cpu, RA_(CSS, MBX_DAT_0));
 
-    if (mcode != 0xFFFFFFFF) {
+    if (mcode != TORQ_CSS_STATUS_OK) {
         uint32_t mtval = css_sw__reg_read(cpu, RA_(CSS, MBX_DAT_1));
 
         dump_riscv_fault(mcode, mtval);
         fflush(stderr);
-
-        fprintf(stderr, "Aborting execution");
-        fflush(stderr);
-        abort();
+        return true;
     }
+    return false;
 }
 
 static void execute_program(CoralNPUSimulator *coral_sim, uint32_t start_pc)
@@ -317,16 +340,15 @@ static void trace_callback(uint32_t pc, uint32_t instruction,
 }
 
 /*
- * Entry point invoked by the TORQ C model to run CSS software.
- * @cpu is the model's CSS CPU instance (mpact_fake_css_cpu).
+ * Run one CSS program on MPACT and return true if it halted with a fault.
+ * Keeping all C++ objects inside this helper lets torq_mpact_run_cpu() invoke
+ * the fault callback (which may longjmp) after every destructor has run.
  */
-extern "C" void torq_mpact_run_cpu(void *cpu)
+static bool run_mpact_program(void *cpu)
 {
-    mpact_load_env();
-
     LOG("Creating CPU\n");
 
-    CoralNPUSimulator *coral_sim = CoralNPUSimulator::Create();
+    std::unique_ptr<CoralNPUSimulator> coral_sim(CoralNPUSimulator::Create());
 
     TcmMemoryTarget tcm_memory_target(cpu);
     UartTarget uart_target;
@@ -357,10 +379,26 @@ extern "C" void torq_mpact_run_cpu(void *cpu)
 
     LOG("Starting CPU with PC = 0x%08x\n", start_pc);
 
-    execute_program(coral_sim, start_pc);
+    execute_program(coral_sim.get(), start_pc);
 
-    /* For debug purposes: check the mailbox status word. */
-    process_status_code(cpu);
+    return process_status_code(cpu);
+}
+
+/*
+ * Entry point invoked by the TORQ C model to run CSS software.
+ * @cpu is the model's CSS CPU instance (mpact_fake_css_cpu).
+ */
+extern "C" void torq_mpact_run_cpu(void *cpu)
+{
+    mpact_load_env();
+
+    if (run_mpact_program(cpu)) {
+        css_sw__end_halt(cpu);
+        if (torq_mpact_fault_handler) {
+            torq_mpact_fault_handler(torq_mpact_fault_opaque);
+        }
+        return;
+    }
 
     css_sw__end_sleep(cpu);
 }

@@ -270,6 +270,99 @@ class TorqServerTest(unittest.TestCase):
         self.request(9, generation=1, status=-22)
         self.request(7)
 
+    def test_css_fault_forwards_mbx2_and_recovers(self):
+        if os.environ.get("TORQ_TEST_BACKEND", "cmodel") != "cmodel":
+            self.skipTest("CSS MPACT simulation is cmodel-only")
+
+        def rv_lui(rd, imm20):
+            return ((imm20 & 0xFFFFF) << 12) | (rd << 7) | 0x37
+
+        def rv_addi(rd, rs1, imm12):
+            return ((imm12 & 0xFFF) << 20) | (rs1 << 15) | (rd << 7) | 0x13
+
+        def rv_sw(rs2, rs1, imm12):
+            return ((((imm12 >> 5) & 0x7F) << 25) | (rs2 << 20) | (rs1 << 15) |
+                    (2 << 12) | ((imm12 & 0x1F) << 7) | 0x23)
+
+        # CSS program in ITCM: write TORQ_CSS_FAULT_CDMA_ADDR (0xFFFFFFFD) to
+        # MBX_DAT_0, detail 0x12345678 to MBX_DAT_1, raise MBX_IRQ_2, and halt
+        # without raising MBX_IRQ_1.
+        t0, t1 = 5, 6
+        css_program = (
+            rv_lui(t0, 0x401FC),
+            rv_addi(t1, 0, -3),
+            rv_sw(t1, t0, 0x20),
+            rv_lui(t1, 0x12345),
+            rv_addi(t1, t1, 0x678),
+            rv_sw(t1, t0, 0x24),
+            rv_addi(t1, 0, 1),
+            rv_sw(t1, t0, 0x18),
+            0x08000073,  # CoralNPU halt
+        )
+        for index, word in enumerate(css_program):
+            self.write(0x1C0000 + index * 4, word)
+
+        # NSS program: enable MBX1 to NSS, start CSS at PC 0, wait for MBX1,
+        # then write a sentinel to MBX_DAT_3. On a CSS fault, NSS must stop at
+        # WAIT MBX1 and never execute the trailing write.
+        nss_program = (
+            0x1001C00C, 1 << 9,   # CSS.IEN_NSS = MBX1
+            0x1001D004, 0,        # CPU.PCSTART = 0
+            0x1001D000, 1,        # CPU.CTL = RESET=1, CG=0
+            0x1001D000, 0,        # CPU.CTL = 0 (start CSS)
+            0x60000200,           # WAIT MBX1 (not final)
+            0x9001C02C, 0xBAD00000,  # CSS.MBX_DAT_3 = sentinel, end
+        )
+        for index, word in enumerate(nss_program):
+            self.write(index * 4, word)
+
+        self.request(3, generation=1)
+        self.write(0x1FC018, 0)              # clear MBX_IRQ_2
+        self.write(0x1FC02C, 0)              # clear MBX_DAT_3 sentinel
+        self.write(0x1F0004, 1 << 28)        # NSS.CFG: link_en=1, desc=0
+        self.write(0x1F0008, 1)              # NSS.CTRL: IEN_NSS=1
+        self.write(0x1FC004, 1 | (1 << 10))  # CSS.IEN_HST: NSS | MBX2
+        self.events.clear()
+        self.write(0x1F0010, 1)              # NSS.START = 1
+        self.assertFalse(any(event[4] for event in self.events))
+
+        # Commit must deliver the MBX2 host IRQ and keep NSS_STATUS.NSS == 0.
+        self.events.clear()
+        self.request(9, generation=1)
+        while not any(event[4] for event in self.events):
+            event, _ = self.receive()
+            self.assertEqual(event[0], 0x101)
+            self.events.append(event)
+        self.assertEqual(self.read(0x1F000C) & 1, 0)
+        self.assertEqual(self.read(0x1FC018) & 1, 1)
+        self.assertEqual(self.read(0x1FC020), 0xFFFFFFFD)
+        self.assertEqual(self.read(0x1FC024), 0x12345678)
+        self.assertEqual(self.read(0x1FC02C), 0)
+
+        # Clearing MBX_IRQ_2 must lower the host IRQ before the write reply.
+        self.events.clear()
+        self.write(0x1FC018, 0)
+        self.assertTrue(any(event[4] == 0 for event in self.events))
+
+        # Reset and verify a normal NSS job still runs on the same server.
+        self.request(6)
+        self.request(3, generation=2)
+        self.write(0, 0x90010100)
+        self.write(4, 0)
+        self.write(0x1F0004, 1 << 28)
+        self.write(0x1F0008, 1)
+        self.write(0x1FC004, 1)
+        self.events.clear()
+        self.write(0x1F0010, 1)
+        self.request(9, generation=2)
+        while not any(event[4] for event in self.events):
+            event, _ = self.receive()
+            self.assertEqual(event[0], 0x101)
+            self.events.append(event)
+        self.assertEqual(self.read(0x1F000C) & 1, 1)
+        self.write(0x1F000C, 1)
+        self.request(7)
+
 
 class TorqServerOptionsTest(unittest.TestCase):
     def start(self, *options):

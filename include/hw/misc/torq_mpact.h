@@ -27,6 +27,14 @@ extern "C" {
  */
 void torq_mpact_run_cpu(void *cpu);
 
+/*
+ * Callback invoked when CSS software halts with a fault (MBX_DAT_0 !=
+ * 0xFFFFFFFF). The server uses this to stop the enclosing C-model NSS job
+ * instead of letting NSS wait forever for MBX_IRQ_1.
+ */
+typedef void (*torq_mpact_fault_cb)(void *opaque);
+void torq_mpact_set_fault_cb(torq_mpact_fault_cb cb, void *opaque);
+
 #ifdef __cplusplus
 }
 #endif
