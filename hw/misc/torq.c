@@ -272,10 +272,21 @@ static bool torq_prepare(TORQState *s)
         error_report("TORQ does not support overlapping jobs");
         return false;
     }
-    entries = smmuv3_snapshot(s->dma_as, TORQ_IOVA_LIMIT, &error);
-    if (!entries) {
-        error_report_err(error);
-        return false;
+    if (s->direct_dma) {
+        IOMMUTLBEntry identity = {
+            .iova = s->dma_ram_base,
+            .translated_addr = s->dma_ram_base,
+            .addr_mask = memory_region_size(s->ram) - 1,
+            .perm = IOMMU_RW,
+        };
+        entries = g_array_new(false, false, sizeof(IOMMUTLBEntry));
+        g_array_append_val(entries, identity);
+    } else {
+        entries = smmuv3_snapshot(s->dma_as, TORQ_IOVA_LIMIT, &error);
+        if (!entries) {
+            error_report_err(error);
+            return false;
+        }
     }
     RCU_READ_LOCK_GUARD();
     for (size_t index = 0; index < entries->len; index++) {
@@ -617,21 +628,24 @@ static void torq_realize(DeviceState *dev, Error **errp)
         return;
     }
     if (!s->timeout_ms ||
-        !object_dynamic_cast(OBJECT(s->dma_as->root),
-                              TYPE_SMMUV3_IOMMU_MEMORY_REGION)) {
-        error_setg(errp, "TORQ requires SMMUv3 DMA and a nonzero timeout-ms");
+        (!s->direct_dma &&
+         !object_dynamic_cast(OBJECT(s->dma_as->root),
+                              TYPE_SMMUV3_IOMMU_MEMORY_REGION))) {
+        error_setg(errp, "TORQ requires SMMUv3 or direct DMA and a nonzero timeout-ms");
         return;
     }
     if (!torq_connect(s, errp)) {
         goto fail;
     }
-    iommu_notifier_init(&s->iommu_notifier, torq_iommu_notify,
-                        IOMMU_NOTIFIER_UNMAP, 0, TORQ_IOVA_LIMIT - 1, 0);
-    if (memory_region_register_iommu_notifier(s->dma_as->root,
-                                              &s->iommu_notifier, errp)) {
-        goto fail;
+    if (!s->direct_dma) {
+        iommu_notifier_init(&s->iommu_notifier, torq_iommu_notify,
+                            IOMMU_NOTIFIER_UNMAP, 0, TORQ_IOVA_LIMIT - 1, 0);
+        if (memory_region_register_iommu_notifier(s->dma_as->root,
+                                                  &s->iommu_notifier, errp)) {
+            goto fail;
+        }
+        s->notifier_registered = true;
     }
-    s->notifier_registered = true;
     error_setg(&s->migration_blocker,
                 "TORQ external server state cannot be migrated");
     if (migrate_add_blocker(&s->migration_blocker, errp)) {
@@ -727,6 +741,28 @@ DeviceState *torq_create(hwaddr addr, qemu_irq irq, AddressSpace *dma_as,
     s->mmio_base = addr;
     s->dma_as = dma_as;
     s->ram = ram;
+    sbd = SYS_BUS_DEVICE(dev);
+    sysbus_realize_and_unref(sbd, &error_fatal);
+    sysbus_mmio_map(sbd, 0, addr);
+    sysbus_connect_irq(sbd, 0, irq);
+
+    return dev;
+}
+
+DeviceState *torq_create_direct(hwaddr addr, qemu_irq irq, hwaddr ram_base,
+                                MemoryRegion *ram)
+{
+    SysBusDevice *sbd;
+    DeviceState *dev;
+    TORQState *s;
+
+    dev = qdev_new(TYPE_TORQ);
+    s = TORQ(dev);
+    s->mmio_base = addr;
+    s->dma_as = &address_space_memory;
+    s->ram = ram;
+    s->direct_dma = true;
+    s->dma_ram_base = ram_base;
     sbd = SYS_BUS_DEVICE(dev);
     sysbus_realize_and_unref(sbd, &error_fatal);
     sysbus_mmio_map(sbd, 0, addr);
