@@ -12,6 +12,7 @@
 
 #include <errno.h>
 #include <poll.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -94,6 +95,10 @@ typedef struct TorqServer {
     uint32_t irq;
     /* An FPGA job that does not complete in this time fails its launch (0: no limit). */
     uint32_t job_timeout_ms;
+#ifdef CONFIG_TORQ_MPACT
+    sigjmp_buf css_fault_jmp;
+    bool css_fault_armed;
+#endif
 } TorqServer;
 
 static int cmodel_consume_start(TorqServer *server)
@@ -108,6 +113,59 @@ static int cmodel_consume_start(TorqServer *server)
     return torq_cm_write32(server->model, TORQ_NSS_START, &start);
 }
 
+#ifdef CONFIG_TORQ_MPACT
+static void cmodel_css_fault(void *opaque)
+{
+    TorqServer *server = opaque;
+
+    if (server->css_fault_armed) {
+        server->css_fault_armed = false;
+        siglongjmp(server->css_fault_jmp, 1);
+    }
+}
+#endif
+
+static int cmodel_read_nss_status(TorqServer *server, uint32_t *value)
+{
+#ifdef CONFIG_TORQ_MPACT
+    server->css_fault_armed = true;
+    if (sigsetjmp(server->css_fault_jmp, 0) != 0) {
+        if (cmodel_consume_start(server) < 0) {
+            return -1;
+        }
+        return torq_cm_read32(server->model, TORQ_NSS_STATUS, value);
+    }
+#endif
+    int status = torq_cm_read32(server->model, TORQ_NSS_STATUS, value);
+#ifdef CONFIG_TORQ_MPACT
+    server->css_fault_armed = false;
+#endif
+    return status;
+}
+
+static int cmodel_get_irq(TorqServer *server, uint32_t *irq)
+{
+#ifdef CONFIG_TORQ_MPACT
+    server->css_fault_armed = true;
+    if (sigsetjmp(server->css_fault_jmp, 0) != 0) {
+        /*
+         * CSS halted with a fault without raising MBX_IRQ_1, so we broke out of
+         * _nss_run. Clear NSS.START so the C model does not re-enter _nss_run,
+         * then sample the IRQ again so MBX_IRQ_2 reaches the host.
+         */
+        if (cmodel_consume_start(server) < 0) {
+            return -1;
+        }
+        return torq_cm__get_irq(server->model, 0, 1, irq);
+    }
+#endif
+    int status = torq_cm__get_irq(server->model, 0, 1, irq);
+#ifdef CONFIG_TORQ_MPACT
+    server->css_fault_armed = false;
+#endif
+    return status;
+}
+
 static int backend_read(TorqServer *server, uint32_t address, uint32_t *value)
 {
 #ifdef CONFIG_TORQ_AWS_FPGA
@@ -115,7 +173,9 @@ static int backend_read(TorqServer *server, uint32_t address, uint32_t *value)
         return torq_fpga_read32(server->fpga, address, value);
     }
 #endif
-    int status = torq_cm_read32(server->model, address, value);
+    int status = (address == TORQ_NSS_STATUS)
+        ? cmodel_read_nss_status(server, value)
+        : torq_cm_read32(server->model, address, value);
 
     if (status >= 0 && address == TORQ_NSS_STATUS) {
         status = cmodel_consume_start(server);
@@ -361,7 +421,7 @@ static int sample_irq(TorqServer *server, uint32_t *irq)
 
     if (torq_cm_read32(server->model, TORQ_NSS_CONTROL, &control) < 0 ||
         torq_cm_read32(server->model, TORQ_HOST_IEN, &enabled) < 0 ||
-        torq_cm__get_irq(server->model, 0, 1, irq) < 0) {
+        cmodel_get_irq(server, irq) < 0) {
         return -1;
     }
     if ((control & enabled & 0xff) && cmodel_consume_start(server) < 0) {
@@ -527,8 +587,9 @@ static int process(TorqServer *server, TorqMessage *message, void **payload,
         reply.status = backend_write(server, address, value);
         server->progress = server->prepared && !server->completion_pending;
         /* Lower the IRQ before the reply, else the guest re-enters its handler on a stale level. */
-        if (!reply.status && address == TORQ_NSS_STATUS && server->prepared &&
-            advance(server)) {
+        if (!reply.status &&
+            (address == TORQ_NSS_STATUS || address == TORQ_CSS_MBX_IRQ_2) &&
+            server->prepared && advance(server)) {
             return -1;
         }
         break;
@@ -646,6 +707,7 @@ int main(int argc, char **argv)
         }
 #ifdef CONFIG_TORQ_MPACT
         torq_cm__set_css_cpu_code(server.model, torq_mpact_run_cpu);
+        torq_mpact_set_fault_cb(cmodel_css_fault, &server);
 #endif
     } else {
 #ifdef CONFIG_TORQ_AWS_FPGA
