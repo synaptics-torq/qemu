@@ -22,6 +22,8 @@
 OBJECT_DECLARE_SIMPLE_TYPE(TORQState, TORQ)
 
 #define TORQ_MMIO_SIZE 0x00200000
+/* the LRAM is at the start of the MMIO region */
+#define TORQ_LRAM_SIZE 0x00080000
 
 struct TORQState {
     SysBusDevice parent_obj;

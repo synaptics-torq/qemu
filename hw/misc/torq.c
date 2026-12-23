@@ -7,6 +7,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bitops.h"
 #include "hw/misc/torq.h"
 #include "hw/misc/berlin_reset.h"
 #include "qapi/error.h"
@@ -380,9 +381,10 @@ static bool torq_prepare(TORQState *s)
         return false;
     }
     /*
-     * Each IOVA range gets its own copy on the server, so aliases are not
-     * fatal, but results are only correct if the model never reads a RAM
-     * offset after writing it through another alias.
+     * Each IOVA range gets its own copy on the server, which keeps the copies
+     * of an aliased RAM offset the same. The FPGA backend doesn't: its results
+     * are only correct if a job never reads a RAM offset after writing it
+     * through another alias.
      */
     g_array_append_vals(physical, mappings->data, mappings->len);
     g_array_sort(physical, torq_mapping_offset_compare);
@@ -430,8 +432,12 @@ static bool torq_prepare(TORQState *s)
 static uint64_t torq_read(void *opaque, hwaddr address, unsigned int size)
 {
     TORQState *s = TORQ(opaque);
+    unsigned int shift = (address % 4) * 8;
     uint64_t result = 0;
     Error *error = NULL;
+
+    /* the server reads whole words */
+    address = QEMU_ALIGN_DOWN(address, 4);
 
     for (unsigned int offset = 0; offset < size; offset += 4) {
         uint64_t value = 0;
@@ -447,12 +453,30 @@ static uint64_t torq_read(void *opaque, hwaddr address, unsigned int size)
         }
         result |= (uint64_t)(uint32_t)value << (offset * 8);
     }
-    return result;
+    return result >> shift;
 
 fail:
     torq_fail(s, error_get_pretty(error));
     error_free(error);
     return UINT64_MAX;
+}
+
+/*
+ * Extends a byte or halfword write to the LRAM word that contains it: the
+ * server writes whole words.
+ */
+static bool torq_merge_word(TORQState *s, hwaddr address, unsigned int size,
+                            uint64_t *value, Error **errp)
+{
+    uint64_t word = 0;
+
+    if (!torq_request(s, TORQ_MSG_READ,
+                       (uint64_t)QEMU_ALIGN_DOWN(address, 4) << 32,
+                       NULL, 0, -1, &word, errp)) {
+        return false;
+    }
+    *value = deposit64(word, (address % 4) * 8, size * 8, *value);
+    return true;
 }
 
 static void torq_write(void *opaque, hwaddr address,
@@ -461,6 +485,12 @@ static void torq_write(void *opaque, hwaddr address,
     TORQState *s = TORQ(opaque);
     Error *error = NULL;
 
+    if (size < 4) {
+        if (!torq_merge_word(s, address, size, &value, &error)) {
+            goto fail;
+        }
+        address = QEMU_ALIGN_DOWN(address, 4);
+    }
     for (unsigned int offset = 0; offset < size; offset += 4) {
         uint32_t register_address = address + offset;
         uint32_t word = value >> (offset * 8);
@@ -504,13 +534,21 @@ fail:
     error_free(error);
 }
 
+/* The LRAM takes accesses of any size, the registers only whole words. */
+static bool torq_accepts(void *opaque, hwaddr address, unsigned int size,
+                         bool is_write, MemTxAttrs attrs)
+{
+    return size >= 4 || address < TORQ_LRAM_SIZE;
+}
+
 static const MemoryRegionOps torq_ops = {
     .read = torq_read,
     .write = torq_write,
     .endianness = DEVICE_NATIVE_ENDIAN,
     .valid = {
-        .min_access_size = 4,
+        .min_access_size = 1,
         .max_access_size = 8,
+        .accepts = torq_accepts,
     },
 };
 

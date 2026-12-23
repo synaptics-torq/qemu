@@ -270,6 +270,41 @@ class TorqServerTest(unittest.TestCase):
         self.request(9, generation=1, status=-22)
         self.request(7)
 
+    def test_alias_reads_back_write(self):
+        """A job reads its write back through another IOVA of the same RAM."""
+        if os.environ.get("TORQ_TEST_BACKEND", "cmodel") != "cmodel":
+            self.skipTest("the FPGA has one copy of the RAM per IOVA range")
+        expected = bytes(range(1, 65))
+        # the second IOVA range maps the second half of the first one
+        self.request(3, generation=1, payload=(
+            MAPPING.pack(0x40010000, 0, 8192, 0, 3) +
+            MAPPING.pack(0x40020000, 4096, 4096, 0, 3)))
+        for offset in range(0, len(expected), 4):
+            self.write(0x100 + offset,
+                       int.from_bytes(expected[offset:offset + 4], "little"))
+        program = (
+            # store 64 bytes of LRAM 0x100 through the first range
+            0x100B0130, 0x00020011, 64, 0x100, 0x10000040,
+            0x40011000, 1, 0, 0, 0, 0, 0,
+            0x10030008, 1, 8, 8, 0x60000008,
+            # load them to LRAM 0x200 through the second one
+            0x100C0100, 0x00020011, 0, 64, 0x200, 0x10000040,
+            0x40020000, 1, 0, 0, 0, 0, 0,
+            0x10030008, 1, 4, 4, 0xE0000004,
+        )
+        for index, value in enumerate(program):
+            self.write(index * 4, value)
+        self.write(0x1F0004, 1 << 28)
+        self.write(0x1F0008, 1)
+        self.write(0x1FC004, 1)
+        self.write(0x1F0010, 1)
+        self.request(9, generation=1)
+        actual = b"".join(self.read(0x200 + offset).to_bytes(4, "little")
+                          for offset in range(0, len(expected), 4))
+        self.assertEqual(actual, expected)
+        self.assertEqual(self.memory[4096:4096 + 64], expected)
+        self.request(7)
+
     def test_css_fault_forwards_mbx2_and_recovers(self):
         if os.environ.get("TORQ_TEST_BACKEND", "cmodel") != "cmodel":
             self.skipTest("CSS MPACT simulation is cmodel-only")

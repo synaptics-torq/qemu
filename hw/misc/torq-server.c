@@ -81,6 +81,8 @@ typedef struct TorqServer {
     ServerRam ram[TORQ_PROTOCOL_MAX_REGIONS];
     size_t ram_count;
     TorqMapping *mappings;
+    /* for each mapping, whether another mapping has some of its RAM */
+    bool *aliased;
     DirtySpan *dirty;
     size_t dirty_count;
     size_t dirty_capacity;
@@ -203,6 +205,31 @@ static int backend_reset(TorqServer *server)
     return torq_cm__reset(server->model);
 }
 
+/*
+ * Each IOVA range has its own copy in xram. Copies a write of the job to the
+ * other ranges that map the same RAM, so that the job reads it back through
+ * any of them.
+ */
+static void update_aliases(TorqServer *server, size_t source, size_t address,
+                           size_t size)
+{
+    const TorqMapping *from = &server->mappings[source];
+    uint64_t start = from->offset + (address - from->iova);
+    uint64_t end = start + size;
+
+    for (size_t index = 0; index < server->mapping_count; index++) {
+        const TorqMapping *to = &server->mappings[index];
+        uint64_t first = start > to->offset ? start : to->offset;
+        uint64_t last = end < to->offset + to->size ? end :
+                                                      to->offset + to->size;
+
+        if (index != source && to->region == from->region && first < last) {
+            memcpy(server->xram + to->iova + (first - to->offset),
+                   server->xram + address + (first - start), last - first);
+        }
+    }
+}
+
 static int local_memory(TorqServer *server, size_t address, size_t size,
                         uint8_t *data, bool writing)
 {
@@ -257,6 +284,9 @@ static int local_memory(TorqServer *server, size_t address, size_t size,
                 };
             }
             memcpy(server->xram + address, data, count);
+            if (server->aliased[index]) {
+                update_aliases(server, index, address, count);
+            }
         } else {
             memcpy(data, server->xram + address, count);
         }
@@ -318,6 +348,55 @@ static int register_ram(TorqServer *server, const TorqMessage *message,
     return 0;
 }
 
+static int compare_ram_offset(const void *first, const void *second)
+{
+    const TorqMapping *left = *(const TorqMapping *const *)first;
+    const TorqMapping *right = *(const TorqMapping *const *)second;
+
+    if (left->region != right->region) {
+        return left->region < right->region ? -1 : 1;
+    }
+    return (left->offset > right->offset) - (left->offset < right->offset);
+}
+
+/*
+ * Returns one flag per mapping, set when another mapping has some of its RAM,
+ * or NULL without memory. In RAM order, a mapping overlaps an earlier one if it
+ * starts before the furthest end so far.
+ */
+static bool *find_aliases(const TorqMapping *mappings, size_t count)
+{
+    bool *aliased = calloc(count + 1, sizeof(*aliased));
+    const TorqMapping **sorted = malloc((count + 1) * sizeof(*sorted));
+    const TorqMapping *furthest = NULL;
+
+    if (!aliased || !sorted) {
+        free(aliased);
+        free(sorted);
+        return NULL;
+    }
+    for (size_t index = 0; index < count; index++) {
+        sorted[index] = &mappings[index];
+    }
+    qsort(sorted, count, sizeof(*sorted), compare_ram_offset);
+    for (size_t index = 0; index < count; index++) {
+        const TorqMapping *current = sorted[index];
+        bool same_region = furthest && furthest->region == current->region;
+
+        if (same_region &&
+            current->offset < furthest->offset + furthest->size) {
+            aliased[current - mappings] = true;
+            aliased[furthest - mappings] = true;
+        }
+        if (!same_region || current->offset + current->size >
+                            furthest->offset + furthest->size) {
+            furthest = current;
+        }
+    }
+    free(sorted);
+    return aliased;
+}
+
 static int prepare(TorqServer *server, const TorqMessage *message,
                     void **payload)
 {
@@ -344,6 +423,12 @@ static int prepare(TorqServer *server, const TorqMessage *message,
             return -EINVAL;
         }
     }
+    bool *aliased = find_aliases(mappings, count);
+    if (!aliased) {
+        return -ENOMEM;
+    }
+    free(server->aliased);
+    server->aliased = aliased;
     free(server->mappings);
     server->mappings = mappings;
     *payload = NULL;
@@ -780,6 +865,7 @@ out:
     for (size_t index = 0; index < server.ram_count; index++) {
         munmap(server.ram[index].data, server.ram[index].size);
     }
+    free(server.aliased);
     free(server.mappings);
     free(server.dirty);
     munmap(server.xram, TORQ_IOVA_LIMIT);
