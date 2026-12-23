@@ -300,6 +300,12 @@ static gint torq_mapping_offset_compare(gconstpointer first,
     return (left->offset > right->offset) - (left->offset < right->offset);
 }
 
+/* the server runs the C model unless the backend property names another one */
+static bool torq_backend_is_cmodel(TORQState *s)
+{
+    return !s->backend || !strcmp(s->backend, "cmodel");
+}
+
 /*
  * Errors are logged and the job is not submitted; the guest will time out. A
  * server that stopped replying is restarted at once (torq_fail).
@@ -381,13 +387,15 @@ static bool torq_prepare(TORQState *s)
         return false;
     }
     /*
-     * Each IOVA range gets its own copy on the server, which keeps the copies
-     * of an aliased RAM offset the same. The FPGA backend doesn't: its results
-     * are only correct if a job never reads a RAM offset after writing it
-     * through another alias.
+     * Each IOVA range gets its own copy on the server. With the C model, the
+     * server keeps the copies of an aliased RAM offset the same, so aliases
+     * need no warning. The FPGA backend doesn't: its results are only correct
+     * if a job never reads a RAM offset after writing it through another alias.
      */
-    g_array_append_vals(physical, mappings->data, mappings->len);
-    g_array_sort(physical, torq_mapping_offset_compare);
+    if (!torq_backend_is_cmodel(s)) {
+        g_array_append_vals(physical, mappings->data, mappings->len);
+        g_array_sort(physical, torq_mapping_offset_compare);
+    }
     for (size_t index = 1; index < physical->len; index++) {
         TorqMapping *previous = &g_array_index(physical, TorqMapping,
                                index - 1);

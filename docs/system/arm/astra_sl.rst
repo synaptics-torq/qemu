@@ -144,10 +144,11 @@ Current limits
   SMMU bypass/disabled mode stages RAM intersections of the identity map;
   use a translated, bounded job mapping set for normal FPGA operation.
 * One job at a time. Mappings, page tables, and job buffers must remain
-  stable until completion. Each IOVA range has its own copy in XRAM, so
-  QEMU warns about IOVAs that alias one RAM page. The server copies each
-  write of a job to the aliases of its range. The FPGA backend does not:
-  a job must not read RAM there after it writes it through another alias.
+  stable until completion. Each IOVA range has its own copy in XRAM. With
+  the C model, the server copies each write of a job to the aliases of its
+  range. The FPGA backend does not: a job must not read RAM there after it
+  writes it through another alias, and QEMU warns about IOVAs that alias
+  one RAM page.
 * Unmapped or prohibited C-model accesses fail the server/VM rather than
   reproducing guest-visible SMMU fault-queue transactions. The FPGA
   bitstream must keep accesses within the published mappings; software

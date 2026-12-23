@@ -177,9 +177,10 @@ static void torq_snapshot(bool alias)
     response = qtest_qmp(qts, "{'execute': 'query-status'}");
     g_assert_nonnull(qdict_get_qdict(response, "return"));
     /*
-     * Two IOVAs that alias one RAM page only warn: the server gets a copy
-     * per IOVA range and keeps the copies the same
-     * (test_alias_reads_back_write in test-torq-server.py).
+     * Two IOVAs that alias one RAM page don't stop the VM: the server gets a
+     * copy per IOVA range and keeps the copies the same
+     * (test_alias_reads_back_write in test-torq-server.py). Only the FPGA
+     * backend warns about them.
      */
     g_assert_cmpstr(qdict_get_str(qdict_get_qdict(response, "return"),
                                    "status"), !=, "io-error");
@@ -266,7 +267,7 @@ int main(int argc, char **argv)
     qtest_add_func("/torq/virtual-completion", torq_virtual_completion);
     qtest_add_func("/torq/concurrent-guest", torq_concurrent_guest);
     qtest_add_func("/torq/snapshot", torq_snapshot_valid);
-    qtest_add_func("/torq/alias-warns", torq_snapshot_alias);
+    qtest_add_func("/torq/alias", torq_snapshot_alias);
     qtest_add_func("/torq/unresponsive-restart", torq_unresponsive_restart);
     qtest_add_func("/torq/unresponsive-stop", torq_unresponsive_stop);
     return g_test_run();

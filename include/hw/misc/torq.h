@@ -22,7 +22,11 @@
 OBJECT_DECLARE_SIMPLE_TYPE(TORQState, TORQ)
 
 #define TORQ_MMIO_SIZE 0x00200000
-/* the LRAM is at the start of the MMIO region */
+/*
+ * The LRAM is at the start of the MMIO region. This is the SL2610 LRAM: the
+ * SR200 has 256 KB, so there byte and halfword accesses above its LRAM are
+ * accepted too, as word accesses already are.
+ */
 #define TORQ_LRAM_SIZE 0x00080000
 
 struct TORQState {
