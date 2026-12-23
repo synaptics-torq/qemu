@@ -59,8 +59,10 @@ Execution and synchronization
 -----------------------------
 
 Ordinary MMIO accesses are forwarded in order. A 64-bit access becomes
-two ordered 32-bit accesses. Device-local LRAM and TCM use the same
-register aperture and are not guest-RAM mappings.
+two ordered 32-bit accesses. A byte or halfword write to the LRAM becomes
+a read and a write of the word that contains it; the registers only take
+whole words. Device-local LRAM and TCM use the same register aperture and
+are not guest-RAM mappings.
 
 Before NSS START, CDMA ENABLECMD, or CSS CPU release, QEMU snapshots the
 stream's translations and the server copies mapped guest bytes to local
@@ -142,8 +144,11 @@ Current limits
   SMMU bypass/disabled mode stages RAM intersections of the identity map;
   use a translated, bounded job mapping set for normal FPGA operation.
 * One job at a time. Mappings, page tables, and job buffers must remain
-  stable until completion. IOVA aliases are rejected because discrete
-  XRAM does not preserve guest physical-memory alias coherence.
+  stable until completion. Each IOVA range has its own copy in XRAM. With
+  the C model, the server copies each write of a job to the aliases of its
+  range. The FPGA backend does not: a job must not read RAM there after it
+  writes it through another alias, and QEMU warns about IOVAs that alias
+  one RAM page.
 * Unmapped or prohibited C-model accesses fail the server/VM rather than
   reproducing guest-visible SMMU fault-queue transactions. The FPGA
   bitstream must keep accesses within the published mappings; software
@@ -160,5 +165,5 @@ Run the focused checks from the build directory::
 
 They cover framing/FD passing, staged memory and exact writeback,
 register/reset RPC, asynchronous C-model CDMA completion, full-machine
-MMIO, non-faulting snapshots, and alias rejection. They do not replace
+MMIO, non-faulting snapshots, and IOVA aliases. They do not replace
 guest workload tests or AWS hardware validation.

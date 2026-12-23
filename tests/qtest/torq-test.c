@@ -30,6 +30,28 @@ static void torq_registers(void)
     qtest_quit(qts);
 }
 
+/* The LRAM takes byte and halfword accesses. */
+static void torq_lram_small_accesses(void)
+{
+    QTestState *qts = torq_start();
+
+    qtest_writel(qts, TORQ_BASE + 0x48, 0x12345678);
+    qtest_writeb(qts, TORQ_BASE + 0x49, 0xab);
+    g_assert_cmphex(qtest_readl(qts, TORQ_BASE + 0x48), ==, 0x1234ab78);
+    qtest_writew(qts, TORQ_BASE + 0x4a, 0xcdef);
+    g_assert_cmphex(qtest_readl(qts, TORQ_BASE + 0x48), ==, 0xcdefab78);
+    g_assert_cmphex(qtest_readb(qts, TORQ_BASE + 0x49), ==, 0xab);
+    g_assert_cmphex(qtest_readw(qts, TORQ_BASE + 0x4a), ==, 0xcdef);
+    /* the last word of the LRAM, and the registers, which only take words */
+    qtest_writel(qts, TORQ_BASE + 0x7fffc, 0);
+    qtest_writeb(qts, TORQ_BASE + 0x7ffff, 0x5a);
+    g_assert_cmphex(qtest_readl(qts, TORQ_BASE + 0x7fffc), ==, 0x5a000000);
+    qtest_writel(qts, TORQ_BASE + 0x1f0004, 0);
+    qtest_writeb(qts, TORQ_BASE + 0x1f0007, 0x10);
+    g_assert_cmphex(qtest_readl(qts, TORQ_BASE + 0x1f0004), ==, 0);
+    qtest_quit(qts);
+}
+
 static void torq_cdma(void)
 {
     QTestState *qts = torq_start();
@@ -155,9 +177,10 @@ static void torq_snapshot(bool alias)
     response = qtest_qmp(qts, "{'execute': 'query-status'}");
     g_assert_nonnull(qdict_get_qdict(response, "return"));
     /*
-     * Two IOVAs that alias one RAM page only warn: the server gets a copy
-     * per IOVA range, which is correct as long as the model never reads a
-     * RAM offset after writing it through the other alias.
+     * Two IOVAs that alias one RAM page don't stop the VM: the server gets a
+     * copy per IOVA range and keeps the copies the same
+     * (test_alias_reads_back_write in test-torq-server.py). Only the FPGA
+     * backend warns about them.
      */
     g_assert_cmpstr(qdict_get_str(qdict_get_qdict(response, "return"),
                                    "status"), !=, "io-error");
@@ -239,11 +262,12 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/torq/registers", torq_registers);
+    qtest_add_func("/torq/lram-small-accesses", torq_lram_small_accesses);
     qtest_add_func("/torq/cdma", torq_cdma);
     qtest_add_func("/torq/virtual-completion", torq_virtual_completion);
     qtest_add_func("/torq/concurrent-guest", torq_concurrent_guest);
     qtest_add_func("/torq/snapshot", torq_snapshot_valid);
-    qtest_add_func("/torq/alias-warns", torq_snapshot_alias);
+    qtest_add_func("/torq/alias", torq_snapshot_alias);
     qtest_add_func("/torq/unresponsive-restart", torq_unresponsive_restart);
     qtest_add_func("/torq/unresponsive-stop", torq_unresponsive_stop);
     return g_test_run();
