@@ -14,7 +14,8 @@ This repository contains a fork of QEMU that can be used to emulate the Torq har
 in Synaptics Astra SL 2610.
 
 The qemu device model for TORQ calls an external device model server. This device model server
-can either use a host implementation or a FPGA backed implementation.
+can either use a host implementation or a FPGA backed implementation. The server is built apart
+from QEMU, in the `torq-compiler` repository (`hardware/device_model_server`).
 
 
 Build
@@ -72,34 +73,28 @@ On macOS, install the Xcode command-line tools and Homebrew dependencies:
 ${TORQ_ROOT}/scripts/install_dependencies_qemu_macos.sh
 ```
 
-You also need to download a pre-built MPACT library or build it as described 
-in the `Torq compiler getting started guide <https://synaptics-torq.github.io/torq-compiler/v/latest/dev-manual/getting_started.html#download-pre-built-or-build-mpact-library>`_.
-
-Optional FPGA support (Linux only)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-To also enable the AWS FPGA backend on Linux you need to first build the AWS FPGA SDK:
-
-```{code} shell
-${TORQ_ROOT}/scripts/build_fpga_lib.sh
-```
-
-This builds the SDK without installing it or accessing FPGA hardware; an
-FPGA instance and a loaded bitstream are not needed to compile the server.
-    
-
-Configure and build QEMU and the server
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Configure and build QEMU
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 After completing the steps above, configure from the parent checkout:
 
     ${TORQ_ROOT}/scripts/configure_qemu.sh
 
-Then build the QEMU system emulator and the Torq C model server:
+Then build and install the QEMU system emulator in `third_party/qemu-prebuilt/<platform>`:
 
-    ninja -C qemu-build qemu-system-aarch64 hw/misc/torq-device-model-server
+    ${TORQ_ROOT}/scripts/build_qemu.sh
 
-This produces ``qemu-build/qemu-system-aarch64`` and ``qemu-build/hw/misc/torq-device-model-server``.
+Build the device model server
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The server needs the MPACT library: download a pre-built one or build it as described
+in the `Torq compiler getting started guide <https://synaptics-torq.github.io/torq-compiler/v/latest/dev-manual/getting_started.html#download-pre-built-or-build-mpact-library>`_.
+Then build the server, run its tests and install it next to QEMU:
+
+    ${TORQ_ROOT}/scripts/build_device_model_server.sh
+
+On Linux, the server also has the AWS FPGA backend: its build downloads and builds the AWS FPGA
+SDK, without installing it or accessing FPGA hardware.
 
 Usage
 -----

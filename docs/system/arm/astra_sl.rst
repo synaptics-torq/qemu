@@ -9,15 +9,13 @@ simulator, or optional AWS FPGA backend.
 Build and launch
 ----------------
 
-Configure the existing C-model include root and library using Meson options
-``torq_ext_incdir`` and ``torq_ext_lib``. The include root must provide
-``cm/torq_cm.h``. Build both executables::
-
-  ninja -C BUILD qemu-system-aarch64 hw/misc/torq-device-model-server
-
-The normal ``torq_mpact_sim_incdir`` and ``torq_mpact_sim_lib`` options
-enable MPACT in the server, not in QEMU. Existing ``TORQ_MPACT_VERBOSE``
-and ``TORQ_MPACT_TRACE_FILE`` environment settings are inherited.
+QEMU builds as usual: it needs no TORQ library. The server is built apart,
+in torq-compiler (``hardware/device_model_server``, built and installed
+next to QEMU by its ``scripts/build_device_model_server.sh``). Both sides
+use the protocol of ``include/hw/misc/torq-protocol.h``, of which
+torq-compiler keeps a copy that must stay the same, and check its version
+when the server starts. The server inherits the ``TORQ_MPACT_VERBOSE`` and
+``TORQ_MPACT_TRACE_FILE`` environment settings.
 
 Guest RAM must have a shared file backing. For example, append the normal
 kernel, disk, and console arguments to::
@@ -30,8 +28,8 @@ kernel, disk, and console arguments to::
 ``/dev/shm``, which must hold the RAM of every guest: Docker limits it to
 64 MB unless the container runs with ``--shm-size``.
 
-QEMU finds the server beside its executable or in ``hw/misc`` under the
-build directory. Override its executable with::
+QEMU finds the server beside its executable (in its ``bindir`` once
+installed). Override its executable with::
 
   -global torq.server=/absolute/path/to/torq-device-model-server
 
@@ -92,9 +90,8 @@ do not produce MAP notifications.
 AWS FPGA backend
 ----------------
 
-Configure ``torq_fpga_incdir`` with the AWS SDK userspace
-include directory and ``torq_fpga_lib`` with its built management library.
-Select it using::
+The server has this backend when it is built on Linux with the AWS FPGA
+SDK, the default there. Select it using::
 
   -global torq.backend=aws-fpga
 
@@ -161,9 +158,13 @@ Tests
 
 Run the focused checks from the build directory::
 
-  ./pyvenv/bin/meson test --print-errorlogs '*torq*'
+  TORQ_DEVICE_MODEL_SERVER=/absolute/path/to/torq-device-model-server \
+    ./pyvenv/bin/meson test --print-errorlogs '*torq*'
 
-They cover framing/FD passing, staged memory and exact writeback,
-register/reset RPC, asynchronous C-model CDMA completion, full-machine
-MMIO, non-faulting snapshots, and IOVA aliases. They do not replace
-guest workload tests or AWS hardware validation.
+They cover framing/FD passing, CPU cache emulation and, with a server,
+full-machine MMIO, asynchronous CDMA completion, non-faulting snapshots,
+IOVA aliases and server restarts. Without ``TORQ_DEVICE_MODEL_SERVER``,
+``torq-test`` skips. The server's own tests (staged memory and exact
+writeback, register/reset RPC, the FPGA backend on a fake FPGA) are in
+torq-compiler. None of them replace guest workload tests or AWS hardware
+validation.

@@ -64,26 +64,8 @@ if host_os in ['linux', 'darwin']
   tests += {'test-torq-protocol': ['../../hw/misc/torq-protocol.c']}
 endif
 
-if host_os == 'linux'
-  if is_variable('torq_server')
-    tests += {'test-torq-memory': ['../../hw/misc/torq-protocol.c', torq_dep]}
-    test('test-torq-server', python,
-      args: [files('test-torq-server.py'), torq_server],
-      timeout: 60,
-      suite: ['unit'])
-  endif
-endif
-
 if host_os in ['linux', 'darwin'] and have_system
   tests += {'test-torq-cache': ['../../hw/misc/torq-cache.c']}
-endif
-
-if host_os in ['linux', 'darwin'] and is_variable('torq_server_fake_fpga')
-  test('test-torq-server-fpga', python,
-    args: [files('test-torq-server-fpga.py'), torq_server_fake_fpga],
-    depends: torq_server_fake_fpga,
-    timeout: 60,
-    suite: ['unit'])
 endif
 
 if have_block
