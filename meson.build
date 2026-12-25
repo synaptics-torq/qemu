@@ -81,10 +81,7 @@ python = import('python').find_installation()
 
 cc = meson.get_compiler('c')
 all_languages = ['c']
-torq_mpact_sim_incdir = get_option('torq_mpact_sim_incdir')
-torq_mpact_sim_lib = get_option('torq_mpact_sim_lib')
-enable_cpp = host_os == 'windows' or get_option('plugins') or \
-  (torq_mpact_sim_incdir != '' and torq_mpact_sim_lib != '')
+enable_cpp = host_os == 'windows' or get_option('plugins')
 if enable_cpp and add_languages('cpp', required: false, native: false)
   all_languages += ['cpp']
   cxx = meson.get_compiler('cpp')
@@ -3751,46 +3748,6 @@ target_user_arch = {}
 hw_common_arch = {}
 target_common_arch = {}
 target_common_system_arch = {}
-
-torq_ext_incdir = get_option('torq_ext_incdir')
-torq_ext_lib = get_option('torq_ext_lib')
-
-torq_dep = declare_dependency()
-
-if torq_ext_incdir != '' and  torq_ext_lib != ''
-  torq_dep = declare_dependency(
-    include_directories: include_directories(torq_ext_incdir),
-    link_args: [torq_ext_lib]
-  )
-endif
-
-# MPACT (CoralNPU) CSS simulation. Requires the C model above plus the
-# external MPACT simulator shared library and its headers. When enabled the
-# CSS firmware is executed on a real MPACT RISC-V core instead of the
-# simplified behavioral model.
-torq_mpact_dep = declare_dependency()
-torq_mpact_enabled = false
-
-if torq_ext_incdir != '' and  torq_ext_lib != '' and \
-   torq_mpact_sim_incdir != '' and torq_mpact_sim_lib != ''
-  torq_mpact_enabled = true
-  # css_sw/common/css_sw_reg_inc.h pulls in the register headers unqualified,
-  # and the simulation source includes css_sw_inc.h unqualified, so the top of
-  # the torq-hw tree, its reg/ and css_sw/common/ subdirs are all needed.
-  torq_mpact_dep = declare_dependency(
-    include_directories: [
-      include_directories(torq_ext_incdir),
-      include_directories(torq_ext_incdir / 'reg'),
-      include_directories(torq_ext_incdir / 'css_sw' / 'common'),
-      include_directories(torq_mpact_sim_incdir),
-    ],
-    link_args: [torq_mpact_sim_lib, host_os == 'darwin' ? '-lc++' : '-lstdc++'],
-    dependencies: [torq_dep],
-  )
-  if not ('cpp' in all_languages)
-    error('MPACT CSS simulation requires C++ support but the C++ compiler is not available')
-  endif
-endif
 
 # NOTE: the trace/ subdirectory needs the qapi_trace_events variable
 # that is filled in by qapi/.

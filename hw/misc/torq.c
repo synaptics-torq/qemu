@@ -665,13 +665,12 @@ static bool torq_connect(TORQState *s, Error **errp)
                 &timeout, sizeof(timeout));
     setsockopt(s->socket_fd, SOL_SOCKET, SO_SNDTIMEO,
                 &timeout, sizeof(timeout));
+    /*
+     * The server is built apart from QEMU (hardware/device_model_server of
+     * torq-compiler) and installed next to it.
+     */
     directory = get_relocated_path(CONFIG_BINDIR);
     default_path = g_build_filename(directory, "torq-device-model-server", NULL);
-    if (!s->server_path && access(default_path, X_OK)) {
-        g_free(default_path);
-        default_path = g_build_filename(directory, "hw", "misc",
-                                         "torq-device-model-server", NULL);
-    }
     const char *path = s->server_path ? s->server_path : default_path;
     char fd_option[] = "--fd";
     char fd_number[] = "3";
@@ -693,9 +692,14 @@ static bool torq_connect(TORQState *s, Error **errp)
         error_setg_errno(errp, status, "Cannot spawn TORQ server %s", path);
         return false;
     }
-    if (!torq_receive(s, &hello) || hello.type != TORQ_MSG_HELLO ||
-        hello.value != TORQ_PROTOCOL_VERSION) {
-        error_setg(errp, "TORQ server startup or protocol negotiation failed");
+    if (!torq_receive(s, &hello) || hello.type != TORQ_MSG_HELLO) {
+        error_setg(errp, "TORQ server %s failed to start", path);
+        return false;
+    }
+    if (hello.value != TORQ_PROTOCOL_VERSION) {
+        error_setg(errp, "TORQ server %s uses protocol version %" PRIu64
+                   ", QEMU %d: install the server of the same torq-compiler "
+                   "version", path, hello.value, TORQ_PROTOCOL_VERSION);
         return false;
     }
     TorqRamRegion region = {

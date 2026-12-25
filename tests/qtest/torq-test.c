@@ -13,11 +13,18 @@
 #define TORQ_IRQ_PENDING UINT64_C(0xf7e59208)
 #define TORQ_IRQ_BIT (1U << 20)
 
+/*
+ * The server is built apart from QEMU (hardware/device_model_server of
+ * torq-compiler): the tests run only with its path in TORQ_DEVICE_MODEL_SERVER.
+ */
+static const char *server;
+
 static QTestState *torq_start(void)
 {
-    return qtest_init("-machine astra_sl,memory-backend=ram -m 512M "
+    return qtest_initf("-global torq.server=%s "
+                       "-machine astra_sl,memory-backend=ram -m 512M "
                        "-object memory-backend-shm,id=ram,size=512M,share=on "
-                       "-nodefaults -display none");
+                       "-nodefaults -display none", server);
 }
 
 static void torq_registers(void)
@@ -73,10 +80,11 @@ static void torq_cdma(void)
 
 static void torq_virtual_completion(void)
 {
-    QTestState *qts = qtest_init(
+    QTestState *qts = qtest_initf(
+        "-global torq.server=%s "
         "-machine astra_sl,memory-backend=ram -m 512M "
         "-object memory-backend-shm,id=ram,size=512M,share=on "
-        "-global torq.time-scale=2.5 -nodefaults -display none");
+        "-global torq.time-scale=2.5 -nodefaults -display none", server);
     int64_t started;
 
     qtest_writel(qts, TORQ_BASE, 0x90010100);
@@ -115,13 +123,14 @@ static void torq_concurrent_guest(void)
         0xd2800002, 0x91000442, 0xb85fc001, 0x3607ffc1,
         0xd2820003, 0xf2a80003, 0xf9000062, 0xd503207f, 0x17ffffff,
     };
-    QTestState *qts = qtest_init(
+    QTestState *qts = qtest_initf(
+        "-global torq.server=%s "
         "-machine astra_sl,memory-backend=ram -m 512M -smp 1 "
         "-object memory-backend-shm,id=ram,size=512M,share=on "
         "-global torq.time-scale=10 -accel tcg "
         "-icount shift=0,sleep=off -S "
         "-device loader,addr=0x40000000,cpu-num=0 "
-        "-nodefaults -display none");
+        "-nodefaults -display none", server);
     int64_t end = g_get_monotonic_time() + 20 * G_TIME_SPAN_SECOND;
     uint64_t iterations;
 
@@ -179,7 +188,7 @@ static void torq_snapshot(bool alias)
     /*
      * Two IOVAs that alias one RAM page don't stop the VM: the server gets a
      * copy per IOVA range and keeps the copies the same
-     * (test_alias_reads_back_write in test-torq-server.py). Only the FPGA
+     * (test_alias_reads_back_write in the server's tests). Only the FPGA
      * backend warns about them.
      */
     g_assert_cmpstr(qdict_get_str(qdict_get_qdict(response, "return"),
@@ -222,10 +231,11 @@ static bool torq_stop_server(QTestState *qts)
 static void torq_unresponsive(bool restart)
 {
     QTestState *qts = qtest_initf(
+        "-global torq.server=%s "
         "-machine astra_sl,memory-backend=ram -m 512M "
         "-object memory-backend-shm,id=ram,size=512M,share=on "
         "-global torq.timeout-ms=2000 -global torq.restart=%s "
-        "-nodefaults -display none", restart ? "on" : "off");
+        "-nodefaults -display none", server, restart ? "on" : "off");
     QDict *response;
 
     if (!torq_stop_server(qts)) {
@@ -261,6 +271,11 @@ static void torq_unresponsive_stop(void)
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
+    server = getenv("TORQ_DEVICE_MODEL_SERVER");
+    if (!server) {
+        g_test_skip("TORQ_DEVICE_MODEL_SERVER is not set");
+        return 0;
+    }
     qtest_add_func("/torq/registers", torq_registers);
     qtest_add_func("/torq/lram-small-accesses", torq_lram_small_accesses);
     qtest_add_func("/torq/cdma", torq_cdma);
