@@ -39,6 +39,9 @@ struct TORQState {
     /* Address space used for DMA. Defaults to system memory; the board may
      * redirect it to an SMMU (IOMMU) address space for a stream id. */
     AddressSpace *dma_as;
+    /* Direct bus DMA (no SMMU): guest RAM is identity-mapped at dma_ram_base. */
+    bool direct_dma;
+    hwaddr dma_ram_base;
 
     MemoryRegion *ram;
     char *server_path;
@@ -90,5 +93,12 @@ void torq_reset_line_cb(void *opaque, bool asserted);
 /* Create the TORQ device at addr on irq. */
 DeviceState *torq_create(hwaddr addr, qemu_irq irq, AddressSpace *dma_as,
                           MemoryRegion *ram);
+
+/*
+ * Create the TORQ device with direct bus DMA: guest RAM at ram_base in system
+ * memory is identity-mapped for the NPU, without an SMMU.
+ */
+DeviceState *torq_create_direct(hwaddr addr, qemu_irq irq, hwaddr ram_base,
+                                MemoryRegion *ram);
 
 #endif

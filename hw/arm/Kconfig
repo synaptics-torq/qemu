@@ -583,6 +583,14 @@ config MPS2
     select CMSDK_APB_WATCHDOG
     select ARM_SBCON_I2C
 
+config SR200
+    bool
+    default y
+    depends on TCG && ARM
+    select ARM_V7M
+    select SERIAL_MM
+    select TORQ
+
 config FSL_IMX7
     bool
     default y
