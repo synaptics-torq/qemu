@@ -557,6 +557,13 @@ static uint64_t serial_ioport_read(void *opaque, hwaddr addr, unsigned size)
 static int serial_can_receive(SerialState *s)
 {
     if(s->fcr & UART_FCR_FE) {
+        if (!fifo8_is_full(&s->recv_fifo) && s->fifo_size > UART_FIFO_LENGTH) {
+            /*
+             * A FIFO deeper than a 16550A's: fill it, so that a bulk transfer takes one
+             * read of the chardev and one interrupt per fill, not per trigger level
+             */
+            return fifo8_num_free(&s->recv_fifo);
+        }
         if (!fifo8_is_full(&s->recv_fifo)) {
             /*
              * Advertise (fifo.itl - fifo.count) bytes when count < ITL, and 1
@@ -925,6 +932,11 @@ static void serial_realize(DeviceState *dev, Error **errp)
 {
     SerialState *s = SERIAL(dev);
 
+    if (s->fifo_size < UART_FIFO_LENGTH) {
+        error_setg(errp, "fifo-size must be at least %d", UART_FIFO_LENGTH);
+        return;
+    }
+
     s->modem_status_poll = timer_new_ns(QEMU_CLOCK_VIRTUAL, (QEMUTimerCB *) serial_update_msl, s);
 
     s->fifo_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, (QEMUTimerCB *) fifo_timeout_int, s);
@@ -932,7 +944,7 @@ static void serial_realize(DeviceState *dev, Error **errp)
 
     qemu_chr_fe_set_handlers(&s->chr, serial_can_receive1, serial_receive1,
                              serial_event, serial_be_change, s, NULL, true);
-    fifo8_create(&s->recv_fifo, UART_FIFO_LENGTH);
+    fifo8_create(&s->recv_fifo, s->fifo_size);
     fifo8_create(&s->xmit_fifo, UART_FIFO_LENGTH);
 }
 
@@ -969,6 +981,7 @@ static const Property serial_properties[] = {
     DEFINE_PROP_CHR("chardev", SerialState, chr),
     DEFINE_PROP_UINT32("baudbase", SerialState, baudbase, 115200),
     DEFINE_PROP_BOOL("wakeup", SerialState, wakeup, false),
+    DEFINE_PROP_UINT32("fifo-size", SerialState, fifo_size, UART_FIFO_LENGTH),
 };
 
 static void serial_class_init(ObjectClass *klass, const void *data)

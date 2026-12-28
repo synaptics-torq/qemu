@@ -68,6 +68,11 @@ struct SerialState {
     Fifo8 xmit_fifo;
     /* Interrupt trigger level for recv_fifo */
     uint8_t recv_fifo_itl;
+    /*
+     * Depth of recv_fifo: UART_FIFO_LENGTH, as in a 16550A, or more for a host link
+     * that the chardev then fills in one read (see serial_can_receive)
+     */
+    uint32_t fifo_size;
 
     QEMUTimer *fifo_timeout_timer;
     int timeout_ipending;           /* timeout interrupt pending state */
