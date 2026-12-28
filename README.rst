@@ -131,10 +131,13 @@ script takes its settings from environment variables:
   6 s of host time with ``shift=0`` and under a second with ``shift=3``.
 
 Peripherals the firmware polls are modelled as stubs. Most read as zero. The PLL, AON and
-ULP status registers read as ready, the eMMC controller has no card, and the DW SPI controller
-answers PMIC frames so the regulators come up. APSRAM still reports 256 MB instead of 1024 MB,
-and MSPI and DMIC still log errors at boot. The emulated Torq NPU reports 0 cycles, so the
-cycle counts differ from hardware.
+ULP status registers read as ready, the eMMC controller has no card (so the SD card and littlefs
+mounts log errors), the APSRAM controller passes its PHY scan, and the DW SPI controller answers
+PMIC frames so the regulators come up. The APSRAM controller reads 0 where it reports the density
+of its memory, so the driver logs ``Configured APSRAM density: 256 MB``: a density in megabits
+(32 MB). The machine still has 128 MB of APSRAM (1024 Mb, as the RevC board). MSPI and DMIC
+still log errors at boot. The emulated Torq NPU reports 0 cycles, so the cycle counts differ from
+hardware.
 
 Usage
 -----
