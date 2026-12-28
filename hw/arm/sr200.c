@@ -303,7 +303,8 @@ static void sr200_init(MachineState *machine)
     memory_region_add_subregion(sysmem, SR200_APSRAM_BASE, machine->ram);
 
     sysclk = clock_new(OBJECT(machine), "SYSCLK");
-    clock_set_hz(sysclk, 100 * 1000 * 1000);
+    /* the Zephyr SysTick of the SR257 CM85 counts at 800 MHz (SYS_CLOCK_HW_CYCLES_PER_SEC) */
+    clock_set_hz(sysclk, 800 * 1000 * 1000);
     refclk = clock_new(OBJECT(machine), "REFCLK");
     clock_set_hz(refclk, 32768);
 
