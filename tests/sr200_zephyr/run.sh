@@ -15,10 +15,12 @@ TORQ_BACKEND="${TORQ_BACKEND:-cmodel}"
 # server that doesn't reply in time is restarted, its job is lost.
 TORQ_TIMEOUT_MS="${TORQ_TIMEOUT_MS:-600000}"
 # Host backend waits do not advance guest time, so the firmware's NPU timeouts don't fire during
-# long C-model jobs. sleep=on: an idle guest waits in host time, so its timeouts for host input
-# (a data transfer, the console) are host time too; with sleep=off, it jumps to its next timer at
-# once. Set empty to disable icount.
-QEMU_ICOUNT="${QEMU_ICOUNT-shift=0,sleep=on}"
+# long C-model jobs. shift=3: a guest instruction takes 8 ns of guest time, so the firmware's busy
+# waits cost 8 times fewer instructions than with shift=0. The SR SDK image waits 0.4 s for the eMMC
+# at boot, which QEMU doesn't emulate: it boots in under a second instead of 6 s. sleep=on: an idle
+# guest waits in host time, so its timeouts for host input (a data transfer, the console) are host
+# time too; with sleep=off, it jumps to its next timer at once. Set empty to disable icount.
+QEMU_ICOUNT="${QEMU_ICOUNT-shift=3,sleep=on}"
 # A file that backs APSRAM, so that the host reads and writes guest memory: the guest address minus
 # 0x70000000 is the file offset. Without it, APSRAM is shared memory, as the RAM of astra_sl.
 SR200_APSRAM_FILE="${SR200_APSRAM_FILE:-}"

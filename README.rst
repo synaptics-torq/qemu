@@ -126,7 +126,9 @@ script takes its settings from environment variables:
   transfer takes one interrupt per 4 KB.
 - ``TORQ_BACKEND``, ``TORQ_TIMEOUT_MS`` and ``QEMU_ICOUNT``: as for ``astra_sl``. The default
   ``QEMU_ICOUNT`` has ``sleep=on``: an idle guest waits in host time, so its timeouts for host
-  input are host time too.
+  input are host time too. Its ``shift=3`` (8 ns of guest time per instruction) makes the busy
+  waits of the firmware short: the SR SDK image waits 0.4 s for the eMMC at boot, which takes
+  6 s of host time with ``shift=0`` and under a second with ``shift=3``.
 
 Peripherals the firmware polls are modelled as stubs. Most read as zero. The PLL, AON and
 ULP status registers read as ready, the eMMC controller has no card, and the DW SPI controller
