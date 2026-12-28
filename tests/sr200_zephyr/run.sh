@@ -4,8 +4,15 @@
 set -euo pipefail
 
 BASEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-QEMU_BUILD_DIR="${QEMU_BUILD_DIR:-$BASEDIR/../../../../qemu-build-arm}"
-QEMU="$QEMU_BUILD_DIR/qemu-system-arm"
+# QEMU as scripts/build_qemu.sh of torq-compiler installs it, next to the device model server
+# (scripts/build_device_model_server.sh); TORQ_DEVICE_MODEL_SERVER names another server
+QEMU_BUILD_DIR="${QEMU_BUILD_DIR:-$BASEDIR/../../../qemu-prebuilt/$(uname -m)-$(uname -s)/bin}"
+# the 64-bit QEMU, which runs 32-bit Arm machines too, as for the Astra SL board
+QEMU="$QEMU_BUILD_DIR/qemu-system-aarch64"
+SERVER_ARGS=()
+if [[ -n "${TORQ_DEVICE_MODEL_SERVER:-}" ]]; then
+    SERVER_ARGS=(-global "torq.server=$TORQ_DEVICE_MODEL_SERVER")
+fi
 ZEPHYR_BIN="${ZEPHYR_BIN:-${1:-}}"
 RUN_SECONDS="${SR200_RUN_SECONDS:-20}"
 LOG="${SR200_LOG:-$(mktemp)}"
@@ -15,7 +22,8 @@ if [[ -z "$ZEPHYR_BIN" || ! -s "$ZEPHYR_BIN" ]]; then
     exit 1
 fi
 if [[ ! -x "$QEMU" ]]; then
-    echo "QEMU is not executable: $QEMU (build it with ninja qemu-system-arm)" >&2
+    echo "QEMU is not executable: $QEMU (build and install it with scripts/configure_qemu.sh" \
+        "and scripts/build_qemu.sh of torq-compiler)" >&2
     exit 1
 fi
 
@@ -28,6 +36,7 @@ timeout "$RUN_SECONDS" "$QEMU" \
     -cpu cortex-m85 \
     -m 128M \
     -object memory-backend-file,id=ram,size=128M,mem-path="$APSRAM_FILE",share=on \
+    ${SERVER_ARGS[@]+"${SERVER_ARGS[@]}"} \
     -nographic \
     -kernel "$ZEPHYR_BIN" > "$LOG" 2>&1
 status=$?

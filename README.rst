@@ -100,15 +100,16 @@ SR200 (Cortex-M85) Zephyr machine
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The ``sr200`` machine models the Synaptics SR200 (SR257 RDK) Cortex-M85 with
-a Torq NPU that accesses guest memory directly (no SMMU). It is built in a separate
-directory so it does not replace the Astra SL ``qemu-build``:
-
-    ninja -C qemu-build-arm qemu-system-arm hw/misc/torq-device-model-server
+a Torq NPU that accesses guest memory directly (no SMMU). Like ``astra_sl``, it is a machine
+of the ``qemu-system-aarch64`` that the steps above build and install, which runs 32-bit Arm
+machines too, and its NPU runs on the device model server installed next to it.
 
 Boot a prebuilt Zephyr image (``zephyr.bin`` is loaded as a raw binary at ``0x12001000``):
 
-    QEMU_BUILD_DIR=qemu-build-arm ZEPHYR_BIN=/path/to/zephyr.bin \
-        ${TORQ_ROOT}/third_party/qemu/tests/sr200_zephyr/run.sh
+    ZEPHYR_BIN=/path/to/zephyr.bin ${TORQ_ROOT}/third_party/qemu/tests/sr200_zephyr/run.sh
+
+The script runs the installed ``qemu-system-aarch64``: ``QEMU_BUILD_DIR`` names another
+directory that holds one, and ``TORQ_DEVICE_MODEL_SERVER`` another server.
 
 The script boots the image for ``SR200_RUN_SECONDS`` (default 20) and passes only when the
 console prints ``TORQ ADD Sample completed``. The expected output also includes
@@ -124,15 +125,13 @@ APSRAM is backed by a file so the host can write model and input buffers directl
 guest address minus ``0x70000000`` is the file offset. ``run.sh`` uses ``SR200_APSRAM_FILE``
 (default: a temporary file).
 
-To run it interactively, use the same ``qemu-system-arm``
+To run it interactively, use the same ``qemu-system-aarch64``
 command with ``-nographic`` and omit ``timeout``:
 
-    qemu-build-arm/qemu-system-arm -M sr200,memory-backend=ram -cpu cortex-m85 -m 128M \
+    ${TORQ_ROOT}/third_party/qemu-prebuilt/<platform>/bin/qemu-system-aarch64 \
+        -M sr200,memory-backend=ram -cpu cortex-m85 -m 128M \
         -object memory-backend-file,id=ram,size=128M,mem-path=/tmp/sr200-apsram.bin,share=on \
         -nographic -kernel /path/to/zephyr.bin
-
-The Torq device model server is built by the ``hw/misc/torq-device-model-server`` target above.
-It must be found by QEMU at run time, so keep the build tree intact or install it alongside QEMU.
 
 Usage
 -----
