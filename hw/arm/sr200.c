@@ -42,6 +42,7 @@
 
 #define SR200_UART0_BASE    0x54030000  /* LP UART0 (DTS uart@4030000 under 0x50000000), the console */
 #define SR200_UART0_IRQ     51
+#define SR200_EMMC_BASE     0x54062000  /* DTS sdhc@4062000 under 0x50000000 */
 #define SR200_TORQ_BASE     0x50200000
 #define SR200_TORQ_IRQ      124
 #define SR200_NUM_IRQ       128
@@ -92,6 +93,32 @@ static void sr200_add_ready_reg(MemoryRegion *root, const char *name,
     MemoryRegion *mr = g_new0(MemoryRegion, 1);
 
     memory_region_init_io(mr, NULL, &sr200_ready_ops, NULL, name, 4);
+    memory_region_add_subregion_overlap(root, addr, mr, 0);
+}
+
+/*
+ * Status registers whose polls need some bits set and others clear: they read
+ * a fixed value of `size` bytes, writes are ignored.
+ */
+static uint64_t sr200_fixed_read(void *opaque, hwaddr addr, unsigned size)
+{
+    return *(uint32_t *)opaque >> (addr * 8);
+}
+
+static const MemoryRegionOps sr200_fixed_ops = {
+    .read = sr200_fixed_read,
+    .write = sr200_stub_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+};
+
+static void sr200_add_fixed_reg(MemoryRegion *root, const char *name,
+                                hwaddr addr, unsigned size, uint32_t value)
+{
+    MemoryRegion *mr = g_new0(MemoryRegion, 1);
+    uint32_t *opaque = g_new(uint32_t, 1);
+
+    *opaque = value;
+    memory_region_init_io(mr, NULL, &sr200_fixed_ops, opaque, name, size);
     memory_region_add_subregion_overlap(root, addr, mr, 0);
 }
 
@@ -341,6 +368,17 @@ static void sr200_init(MachineState *machine)
     sr200_add_ready_reg(sysmem, "sr200.pll-status1", 0x5402125c);
     sr200_add_ready_reg(sysmem, "sr200.pll1-status", 0x54021278);
     sr200_add_ready_reg(sysmem, "sr200.pll2-status", 0x54021294);
+    /*
+     * eMMC controller (SDHCI, DTS sdhc@4062000), not modeled: its internal
+     * clock is stable after a reset (clock control bit 1), and no card is
+     * present (present state: bit 17 card state stable, bit 16 clear), so the
+     * driver doesn't wait for its timeouts at boot. The reset register at
+     * +0x2f reads 0: resets complete at once.
+     */
+    sr200_add_fixed_reg(sysmem, "sr200.emmc-clk-ctrl", SR200_EMMC_BASE + 0x2c,
+                        2, 0x0003);
+    sr200_add_fixed_reg(sysmem, "sr200.emmc-pstate", SR200_EMMC_BASE + 0x24,
+                        4, 0x00020000);
 
     sr200_add_spi(sysmem, qdev_get_gpio_in(armv7m, SR200_SPI_IRQ));
 
