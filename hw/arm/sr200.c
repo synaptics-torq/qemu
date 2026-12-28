@@ -43,6 +43,7 @@
 #define SR200_UART0_BASE    0x54030000  /* LP UART0 (DTS uart@4030000 under 0x50000000), the console */
 #define SR200_UART0_IRQ     51
 #define SR200_EMMC_BASE     0x54062000  /* DTS sdhc@4062000 under 0x50000000 */
+#define SR200_APSRAM_CTRL_BASE 0x50040000  /* DTS memory-controller@40000 under 0x50000000 */
 #define SR200_TORQ_BASE     0x50200000
 #define SR200_TORQ_IRQ      124
 #define SR200_NUM_IRQ       128
@@ -379,6 +380,14 @@ static void sr200_init(MachineState *machine)
                         2, 0x0003);
     sr200_add_fixed_reg(sysmem, "sr200.emmc-pstate", SR200_EMMC_BASE + 0x24,
                         4, 0x00020000);
+    /*
+     * APSRAM controller, not modeled: APSRAM is plain RAM. Its PHY scan is
+     * done at once and passes (scan control 1 at +0x320: bit 4 done, status
+     * bits 2:0 clear), so the driver doesn't wait for its timeout and report
+     * a failed init at boot.
+     */
+    sr200_add_fixed_reg(sysmem, "sr200.apsram-scan-ctrl1",
+                        SR200_APSRAM_CTRL_BASE + 0x320, 4, 0x00000010);
 
     sr200_add_spi(sysmem, qdev_get_gpio_in(armv7m, SR200_SPI_IRQ));
 
