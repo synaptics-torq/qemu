@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Boots a prebuilt SR257 RevC Zephyr image (zephyr.bin) on the sr200 machine
-# and checks that the console produces Zephyr log output without a CPU lockup.
+# Boots a Zephyr image (zephyr.bin) on the sr200 machine: the SR200 Cortex-M85 with its Torq NPU
+# on the device model server. Its settings are environment variables, as in astra_sl_linux/run.sh.
 set -euo pipefail
 
 BASEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,13 +9,18 @@ BASEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 QEMU_BUILD_DIR="${QEMU_BUILD_DIR:-$BASEDIR/../../../qemu-prebuilt/$(uname -m)-$(uname -s)/bin}"
 # the 64-bit QEMU, which runs 32-bit Arm machines too, as for the Astra SL board
 QEMU="$QEMU_BUILD_DIR/qemu-system-aarch64"
-SERVER_ARGS=()
-if [[ -n "${TORQ_DEVICE_MODEL_SERVER:-}" ]]; then
-    SERVER_ARGS=(-global "torq.server=$TORQ_DEVICE_MODEL_SERVER")
-fi
 ZEPHYR_BIN="${ZEPHYR_BIN:-${1:-}}"
-RUN_SECONDS="${SR200_RUN_SECONDS:-20}"
-LOG="${SR200_LOG:-$(mktemp)}"
+TORQ_BACKEND="${TORQ_BACKEND:-cmodel}"
+# Host time QEMU waits for each reply of the TORQ server, which includes a whole C-model job: a
+# server that doesn't reply in time is restarted, its job is lost.
+TORQ_TIMEOUT_MS="${TORQ_TIMEOUT_MS:-600000}"
+# Host backend waits do not advance guest time, so the firmware's NPU timeouts don't fire during
+# long C-model jobs; idle CPUs jump to timers. Set empty to disable icount.
+QEMU_ICOUNT="${QEMU_ICOUNT-shift=0,sleep=off}"
+# A file that backs APSRAM, so that the host reads and writes guest memory: the guest address minus
+# 0x70000000 is the file offset. Without it, APSRAM is shared memory, as the RAM of astra_sl.
+SR200_APSRAM_FILE="${SR200_APSRAM_FILE:-}"
+APSRAM_SIZE=128M
 
 if [[ -z "$ZEPHYR_BIN" || ! -s "$ZEPHYR_BIN" ]]; then
     echo "Usage: ZEPHYR_BIN=/path/to/zephyr.bin $0 (or pass the path as the first argument)" >&2
@@ -26,34 +31,52 @@ if [[ ! -x "$QEMU" ]]; then
         "and scripts/build_qemu.sh of torq-compiler)" >&2
     exit 1
 fi
+# absolute paths: the serial socket below changes the directory
+absolute() {
+    echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+}
+ZEPHYR_BIN="$(absolute "$ZEPHYR_BIN")"
 
-# The Torq device model needs guest APSRAM shared with the host. A file-backed region lets the
-# host also write model and input buffers directly at APSRAM address - 0x70000000.
-APSRAM_FILE="${SR200_APSRAM_FILE:-$(mktemp)}"
-set +e
-timeout "$RUN_SECONDS" "$QEMU" \
-    -M sr200,memory-backend=ram \
+if [[ -n "$SR200_APSRAM_FILE" ]]; then
+    apsram_file="$(absolute "$SR200_APSRAM_FILE")"
+    ram_object="memory-backend-file,id=ram,size=$APSRAM_SIZE,mem-path=${apsram_file//,/,,},share=on"
+elif [[ "$(uname -s)" == "Linux" ]]; then
+    ram_object="memory-backend-memfd,id=ram,size=$APSRAM_SIZE,share=on"
+else
+    ram_object="memory-backend-shm,id=ram,size=$APSRAM_SIZE,share=on"
+fi
+
+server_args=()
+if [[ -n "${TORQ_DEVICE_MODEL_SERVER:-}" ]]; then
+    server_args=(-global "torq.server=$TORQ_DEVICE_MODEL_SERVER")
+fi
+
+icount_args=()
+if [[ -n "$QEMU_ICOUNT" ]]; then
+    icount_args=(-icount "$QEMU_ICOUNT")
+fi
+
+console_args=(-nographic)
+if [[ -n "${QEMU_SERIAL_SOCKET:-}" ]]; then
+    : "${QEMU_SERIAL_LOG:?QEMU_SERIAL_LOG must be set with QEMU_SERIAL_SOCKET}"
+    # Bind by basename so deep log directories work within the Unix socket path limit.
+    cd -- "${QEMU_SERIAL_SOCKET%/*}"
+    serial_socket="${QEMU_SERIAL_SOCKET##*/}"
+    console_args=(
+        -display none -monitor none
+        -chardev "socket,id=guestserial,path=${serial_socket//,/,,},server=on,wait=off,logfile=${QEMU_SERIAL_LOG//,/,,},logappend=on"
+        -serial chardev:guestserial
+    )
+fi
+
+exec "$QEMU" \
+    -machine sr200,memory-backend=ram \
     -cpu cortex-m85 \
-    -m 128M \
-    -object memory-backend-file,id=ram,size=128M,mem-path="$APSRAM_FILE",share=on \
-    ${SERVER_ARGS[@]+"${SERVER_ARGS[@]}"} \
-    -nographic \
-    -kernel "$ZEPHYR_BIN" > "$LOG" 2>&1
-status=$?
-set -e
-
-# timeout exits with 124 when the guest is still running, which is the expected result.
-if [[ $status -ne 0 && $status -ne 124 ]]; then
-    echo "QEMU exited with status $status; log: $LOG" >&2
-    exit 1
-fi
-if grep -q "Lockup\|fatal" "$LOG"; then
-    echo "Guest locked up; log: $LOG" >&2
-    exit 1
-fi
-if ! grep -q "TORQ ADD Sample completed" "$LOG"; then
-    echo "Torq ADD sample did not complete; log: $LOG" >&2
-    exit 1
-fi
-
-echo "SR200 Torq ADD sample OK (log: $LOG, APSRAM: $APSRAM_FILE)"
+    -m "$APSRAM_SIZE" \
+    -object "$ram_object" \
+    -global "torq.backend=$TORQ_BACKEND" \
+    -global "torq.timeout-ms=$TORQ_TIMEOUT_MS" \
+    ${server_args[@]+"${server_args[@]}"} \
+    ${icount_args[@]+"${icount_args[@]}"} \
+    -kernel "$ZEPHYR_BIN" \
+    "${console_args[@]}"

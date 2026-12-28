@@ -104,34 +104,29 @@ a Torq NPU that accesses guest memory directly (no SMMU). Like ``astra_sl``, it 
 of the ``qemu-system-aarch64`` that the steps above build and install, which runs 32-bit Arm
 machines too, and its NPU runs on the device model server installed next to it.
 
-Boot a prebuilt Zephyr image (``zephyr.bin`` is loaded as a raw binary at ``0x12001000``):
+Boot a Zephyr image built for the SR257 RDK Cortex-M85 (``zephyr.bin`` is loaded as a raw
+binary at ``0x12001000``):
 
     ZEPHYR_BIN=/path/to/zephyr.bin ${TORQ_ROOT}/third_party/qemu/tests/sr200_zephyr/run.sh
 
-The script runs the installed ``qemu-system-aarch64``: ``QEMU_BUILD_DIR`` names another
-directory that holds one, and ``TORQ_DEVICE_MODEL_SERVER`` another server.
+The console is on the terminal (``Ctrl-A X`` quits). Like ``tests/astra_sl_linux/run.sh``, the
+script takes its settings from environment variables:
 
-The script boots the image for ``SR200_RUN_SECONDS`` (default 20) and passes only when the
-console prints ``TORQ ADD Sample completed``. The expected output also includes
-``Output[0]: data=0x7007ae80 len=75264``. The emulated Torq NPU reports 0 cycles, so the
-cycle counts differ from hardware.
+- ``QEMU_BUILD_DIR``: the directory of ``qemu-system-aarch64`` (default: the one that
+  ``scripts/build_qemu.sh`` of torq-compiler installs), and ``TORQ_DEVICE_MODEL_SERVER``
+  another device model server than the one installed next to it.
+- ``QEMU_SERIAL_SOCKET`` and ``QEMU_SERIAL_LOG``: the console on a Unix socket, logged to a
+  file, as for ``astra_sl``.
+- ``SR200_APSRAM_FILE``: a file that backs APSRAM, so that the host reads and writes guest
+  memory, for example to load a model and its inputs without USB or JTAG: the guest address
+  minus ``0x70000000`` is the file offset. Without it, APSRAM is shared memory.
+- ``TORQ_BACKEND``, ``TORQ_TIMEOUT_MS`` and ``QEMU_ICOUNT``: as for ``astra_sl``.
 
 Peripherals the firmware polls are modelled as stubs. Most read as zero. The PLL, AON and
-ULP status registers read as ready, and the DW SPI controller answers PMIC frames so the
-regulators come up. APSRAM still reports 256 MB instead of 1024 MB, and SDHC, MSPI and DMIC
-still log errors. None of these stop the smoke test.
-
-APSRAM is backed by a file so the host can write model and input buffers directly. The
-guest address minus ``0x70000000`` is the file offset. ``run.sh`` uses ``SR200_APSRAM_FILE``
-(default: a temporary file).
-
-To run it interactively, use the same ``qemu-system-aarch64``
-command with ``-nographic`` and omit ``timeout``:
-
-    ${TORQ_ROOT}/third_party/qemu-prebuilt/<platform>/bin/qemu-system-aarch64 \
-        -M sr200,memory-backend=ram -cpu cortex-m85 -m 128M \
-        -object memory-backend-file,id=ram,size=128M,mem-path=/tmp/sr200-apsram.bin,share=on \
-        -nographic -kernel /path/to/zephyr.bin
+ULP status registers read as ready, the eMMC controller has no card, and the DW SPI controller
+answers PMIC frames so the regulators come up. APSRAM still reports 256 MB instead of 1024 MB,
+and MSPI and DMIC still log errors at boot. The emulated Torq NPU reports 0 cycles, so the
+cycle counts differ from hardware.
 
 Usage
 -----
