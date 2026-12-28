@@ -42,6 +42,10 @@
 
 #define SR200_UART0_BASE    0x54030000  /* LP UART0 (DTS uart@4030000 under 0x50000000), the console */
 #define SR200_UART0_IRQ     51
+/* LP UART1 (DTS uart@4031000), disabled in the board DTS: a data port for an image that enables it */
+#define SR200_UART1_BASE    0x54031000
+#define SR200_UART1_IRQ     52
+#define SR200_UART1_FIFO_SIZE 4096
 #define SR200_EMMC_BASE     0x54062000  /* DTS sdhc@4062000 under 0x50000000 */
 #define SR200_APSRAM_CTRL_BASE 0x50040000  /* DTS memory-controller@40000 under 0x50000000 */
 #define SR200_TORQ_BASE     0x50200000
@@ -323,6 +327,7 @@ static void sr200_init(MachineState *machine)
 {
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *armv7m;
+    DeviceState *uart1;
     Clock *sysclk;
     Clock *refclk;
 
@@ -350,6 +355,20 @@ static void sr200_init(MachineState *machine)
     serial_mm_init(sysmem, SR200_UART0_BASE, 2,
                    qdev_get_gpio_in(armv7m, SR200_UART0_IRQ), 115200,
                    serial_hd(0), DEVICE_LITTLE_ENDIAN);
+    /*
+     * The second -serial, if any: a host link that doesn't share the console. Its deep
+     * receive FIFO lets a bulk transfer from the host take one interrupt per 4 KB.
+     */
+    uart1 = DEVICE(qdev_new(TYPE_SERIAL_MM));
+    qdev_prop_set_uint8(uart1, "regshift", 2);
+    qdev_prop_set_uint32(uart1, "baudbase", 115200);
+    qdev_prop_set_uint32(uart1, "fifo-size", SR200_UART1_FIFO_SIZE);
+    qdev_prop_set_chr(uart1, "chardev", serial_hd(1));
+    qdev_prop_set_uint8(uart1, "endianness", DEVICE_LITTLE_ENDIAN);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(uart1), &error_fatal);
+    sysbus_connect_irq(SYS_BUS_DEVICE(uart1), 0, qdev_get_gpio_in(armv7m, SR200_UART1_IRQ));
+    memory_region_add_subregion(sysmem, SR200_UART1_BASE,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(uart1), 0));
 
     /*
      * SoC peripheral windows not modeled yet: read as zero, writes ignored.

@@ -15,11 +15,16 @@ TORQ_BACKEND="${TORQ_BACKEND:-cmodel}"
 # server that doesn't reply in time is restarted, its job is lost.
 TORQ_TIMEOUT_MS="${TORQ_TIMEOUT_MS:-600000}"
 # Host backend waits do not advance guest time, so the firmware's NPU timeouts don't fire during
-# long C-model jobs; idle CPUs jump to timers. Set empty to disable icount.
-QEMU_ICOUNT="${QEMU_ICOUNT-shift=0,sleep=off}"
+# long C-model jobs. sleep=on: an idle guest waits in host time, so its timeouts for host input
+# (a data transfer, the console) are host time too; with sleep=off, it jumps to its next timer at
+# once. Set empty to disable icount.
+QEMU_ICOUNT="${QEMU_ICOUNT-shift=0,sleep=on}"
 # A file that backs APSRAM, so that the host reads and writes guest memory: the guest address minus
 # 0x70000000 is the file offset. Without it, APSRAM is shared memory, as the RAM of astra_sl.
 SR200_APSRAM_FILE="${SR200_APSRAM_FILE:-}"
+# A Unix socket (a server) for LP UART1, the data port of an image that enables it: a host program
+# sends models and tensors there while the console stays free. Without it, LP UART1 has no host side.
+QEMU_DATA_SOCKET="${QEMU_DATA_SOCKET:-}"
 APSRAM_SIZE=128M
 
 if [[ -z "$ZEPHYR_BIN" || ! -s "$ZEPHYR_BIN" ]]; then
@@ -36,6 +41,9 @@ absolute() {
     echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 }
 ZEPHYR_BIN="$(absolute "$ZEPHYR_BIN")"
+if [[ -n "$QEMU_DATA_SOCKET" ]]; then
+    QEMU_DATA_SOCKET="$(absolute "$QEMU_DATA_SOCKET")"
+fi
 
 if [[ -n "$SR200_APSRAM_FILE" ]]; then
     apsram_file="$(absolute "$SR200_APSRAM_FILE")"
@@ -56,7 +64,7 @@ if [[ -n "$QEMU_ICOUNT" ]]; then
     icount_args=(-icount "$QEMU_ICOUNT")
 fi
 
-console_args=(-nographic)
+console_args=(-nographic -serial mon:stdio)
 if [[ -n "${QEMU_SERIAL_SOCKET:-}" ]]; then
     : "${QEMU_SERIAL_LOG:?QEMU_SERIAL_LOG must be set with QEMU_SERIAL_SOCKET}"
     # Bind by basename so deep log directories work within the Unix socket path limit.
@@ -66,6 +74,17 @@ if [[ -n "${QEMU_SERIAL_SOCKET:-}" ]]; then
         -display none -monitor none
         -chardev "socket,id=guestserial,path=${serial_socket//,/,,},server=on,wait=off,logfile=${QEMU_SERIAL_LOG//,/,,},logappend=on"
         -serial chardev:guestserial
+    )
+fi
+if [[ -n "$QEMU_DATA_SOCKET" ]]; then
+    # by basename when it is in the directory of the console socket, for the path limit
+    data_socket="$QEMU_DATA_SOCKET"
+    if [[ "${QEMU_DATA_SOCKET%/*}" == "$PWD" ]]; then
+        data_socket="${QEMU_DATA_SOCKET##*/}"
+    fi
+    console_args+=(
+        -chardev "socket,id=data,path=${data_socket//,/,,},server=on,wait=off"
+        -serial chardev:data
     )
 fi
 

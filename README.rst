@@ -120,7 +120,13 @@ script takes its settings from environment variables:
 - ``SR200_APSRAM_FILE``: a file that backs APSRAM, so that the host reads and writes guest
   memory, for example to load a model and its inputs without USB or JTAG: the guest address
   minus ``0x70000000`` is the file offset. Without it, APSRAM is shared memory.
-- ``TORQ_BACKEND``, ``TORQ_TIMEOUT_MS`` and ``QEMU_ICOUNT``: as for ``astra_sl``.
+- ``QEMU_DATA_SOCKET``: a Unix socket for LP UART1, the data port of an image that enables
+  it (for example the SR SDK ``torq-run-module`` sample), so that a host program sends models
+  and tensors there while the console stays free. Its receive FIFO is 4 KB deep, so a bulk
+  transfer takes one interrupt per 4 KB.
+- ``TORQ_BACKEND``, ``TORQ_TIMEOUT_MS`` and ``QEMU_ICOUNT``: as for ``astra_sl``. The default
+  ``QEMU_ICOUNT`` has ``sleep=on``: an idle guest waits in host time, so its timeouts for host
+  input are host time too.
 
 Peripherals the firmware polls are modelled as stubs. Most read as zero. The PLL, AON and
 ULP status registers read as ready, the eMMC controller has no card, and the DW SPI controller
