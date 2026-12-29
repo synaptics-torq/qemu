@@ -766,6 +766,11 @@ typedef struct CPUArchState {
      * WFE/SEV handling is currently implemented only for M-profile.
      */
     bool event_register;
+    /*
+     * The CPU halted in WFE, not WFI: only WFE waits for events, so only
+     * then does the event register wake the CPU (M-profile).
+     */
+    bool wfe_halt;
 
     /* Fields up to this point are cleared by a CPU reset */
     struct {} end_reset_fields;
