@@ -144,8 +144,14 @@ static bool arm_cpu_has_work(CPUState *cs)
 {
     ARMCPU *cpu = ARM_CPU(cs);
 
+    /*
+     * An event wakes only a CPU halted in WFE. Exception entry and return
+     * set the event register, and only WFE clears it: a WFI that took it as
+     * work would never halt after the first interrupt, and a guest that
+     * idles in WFI (e.g. Zephyr) would keep its host CPU busy.
+     */
     if (arm_feature(&cpu->env, ARM_FEATURE_M)) {
-        if (cpu->env.event_register) {
+        if (cpu->env.event_register && cpu->env.wfe_halt) {
             return true;
         }
     }
@@ -776,6 +782,7 @@ bool arm_cpu_exec_halt(CPUState *cs)
         if (cpu->wfxt_timer) {
             timer_del(cpu->wfxt_timer);
         }
+        cpu->env.wfe_halt = false;
     }
     return leave_halt;
 }
