@@ -6,8 +6,14 @@
 #ifndef HW_MISC_TORQ_PROTOCOL_H
 #define HW_MISC_TORQ_PROTOCOL_H
 
+#include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
+
+/* C and C++: torq-device-model-server and the Torq runtime are C++ */
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /*
  * TORQ proxy protocol: QEMU owns guest RAM, SMMU translation and the guest
@@ -127,9 +133,9 @@ typedef struct TorqMapping {
     uint32_t permissions;
 } TorqMapping;
 
-_Static_assert(sizeof(TorqMessage) == 32, "TORQ message ABI size");
-_Static_assert(sizeof(TorqRamRegion) == 16, "TORQ RAM ABI size");
-_Static_assert(sizeof(TorqMapping) == 32, "TORQ mapping ABI size");
+static_assert(sizeof(TorqMessage) == 32, "TORQ message ABI size");
+static_assert(sizeof(TorqRamRegion) == 16, "TORQ RAM ABI size");
+static_assert(sizeof(TorqMapping) == 32, "TORQ mapping ABI size");
 
 int torq_message_send(int socket_fd, const TorqMessage *message,
                       const void *payload, int shared_fd);
@@ -148,5 +154,9 @@ static inline int torq_execution_write(uint32_t address, uint32_t value)
            (address == TORQ_CPU_CONTROL && !value) ||
            (address == TORQ_CDMA_COMMAND && (value & 1));
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
